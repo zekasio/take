@@ -1,0 +1,277 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<External>null</External>
+	<External>nil</External>
+	<Item class="Workspace" referent="RBX0">
+		<Properties>
+			<string name="Name">Workspace</string>
+			<bool name="FilteringEnabled">true</bool>
+		</Properties>
+		<Item class="Part" referent="RBX1">
+			<Properties>
+				<string name="Name">Baseplate</string>
+				<CoordinateFrame name="CFrame">
+					0, -1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">
+					120, 2, 120
+				</Vector3>
+				<Color3 name="Color3">0.388, 0.372, 0.384</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">816</token>
+			</Properties>
+		</Item>
+		<Item class="Part" referent="RBX2">
+			<Properties>
+				<string name="Name">ArenaFloor</string>
+				<CoordinateFrame name="CFrame">
+					0, 0.5, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">
+					54, 1, 54
+				</Vector3>
+				<Color3 name="Color3">0.345, 0.690, 0.207</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">1280</token>
+			</Properties>
+		</Item>
+		<Item class="Part" referent="RBX3">
+			<Properties>
+				<string name="Name">WallWest</string>
+				<CoordinateFrame name="CFrame">
+					-27, 4.5, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">1, 8, 54</Vector3>
+				<Color3 name="Color3">0.700, 0.700, 0.720</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">848</token>
+			</Properties>
+		</Item>
+		<Item class="Part" referent="RBX4">
+			<Properties>
+				<string name="Name">WallEast</string>
+				<CoordinateFrame name="CFrame">
+					27, 4.5, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">1, 8, 54</Vector3>
+				<Color3 name="Color3">0.700, 0.700, 0.720</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">848</token>
+			</Properties>
+		</Item>
+		<Item class="Part" referent="RBX5">
+			<Properties>
+				<string name="Name">WallNorth</string>
+				<CoordinateFrame name="CFrame">
+					0, 4.5, -27, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">54, 8, 1</Vector3>
+				<Color3 name="Color3">0.700, 0.700, 0.720</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">848</token>
+			</Properties>
+		</Item>
+		<Item class="Part" referent="RBX6">
+			<Properties>
+				<string name="Name">WallSouth</string>
+				<CoordinateFrame name="CFrame">
+					0, 4.5, 27, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">54, 8, 1</Vector3>
+				<Color3 name="Color3">0.700, 0.700, 0.720</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">848</token>
+			</Properties>
+		</Item>
+		<Item class="Part" referent="RBX7">
+			<Properties>
+				<string name="Name">Pillar</string>
+				<CoordinateFrame name="CFrame">
+					-12, 5, -12, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">4, 10, 4</Vector3>
+				<Color3 name="Color3">0.960, 0.803, 0.188</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">256</token>
+			</Properties>
+		</Item>
+		<Item class="Part" referent="RBX8">
+			<Properties>
+				<string name="Name">Platform</string>
+				<CoordinateFrame name="CFrame">
+					12, 3, -12, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">10, 1, 10</Vector3>
+				<Color3 name="Color3">0.050, 0.411, 0.674</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">272</token>
+			</Properties>
+		</Item>
+		<Item class="Part" referent="RBX9">
+			<Properties>
+				<string name="Name">Pillar2</string>
+				<CoordinateFrame name="CFrame">
+					12, 7.5, -12, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">3, 8, 3</Vector3>
+				<Color3 name="Color3">0.768, 0.156, 0.110</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">256</token>
+			</Properties>
+		</Item>
+		<Item class="WedgePart" referent="RBX10">
+			<Properties>
+				<string name="Name">Ramp</string>
+				<CoordinateFrame name="CFrame">
+					0, 1.5, 20, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">10, 6, 10</Vector3>
+				<Color3 name="Color3">0.960, 0.803, 0.188</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">256</token>
+			</Properties>
+			<Item class="Decal" referent="RBX11">
+				<Properties>
+					<string name="Name">RampSign</string>
+											<Content name="Texture"></Content>
+					<Color3 name="Color3">1, 1, 1</Color3>
+					<token name="Face">2</token>
+				</Properties>
+			</Item>
+		</Item>
+		<Item class="TrussPart" referent="RBX12">
+			<Properties>
+				<string name="Name">Truss</string>
+				<CoordinateFrame name="CFrame">
+					-20, 12, 18, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">2, 20, 2</Vector3>
+				<Color3 name="Color3">0.639, 0.635, 0.647</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">1088</token>
+			</Properties>
+		</Item>
+		<Item class="Part" referent="RBX13">
+			<Properties>
+				<string name="Name">TowerBase</string>
+				<CoordinateFrame name="CFrame">
+					-20, 6, 18, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">8, 1, 8</Vector3>
+				<Color3 name="Color3">0.639, 0.635, 0.647</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">816</token>
+			</Properties>
+		</Item>
+		<Item class="Part" referent="RBX14">
+			<Properties>
+				<string name="Name">GlassWall</string>
+				<CoordinateFrame name="CFrame">
+					20, 4, 20, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">10, 8, 1</Vector3>
+				<Color3 name="Color3">0.700, 0.900, 1</Color3>
+				<float name="Transparency">0.6</float>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">false</bool>
+				<token name="Material">1536</token>
+			</Properties>
+		</Item>
+		<Item class="SpawnLocation" referent="RBX15">
+			<Properties>
+				<string name="Name">SpawnLocation</string>
+				<CoordinateFrame name="CFrame">
+					0, 1.5, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">8, 1, 8</Vector3>
+				<Color3 name="Color3">0.345, 0.690, 0.207</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">256</token>
+			</Properties>
+		</Item>
+		<Item class="SpawnLocation" referent="RBX16">
+			<Properties>
+				<string name="Name">Spawn2</string>
+				<CoordinateFrame name="CFrame">
+					12, 4, -12, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">6, 1, 6</Vector3>
+				<Color3 name="Color3">0.345, 0.690, 0.207</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">256</token>
+			</Properties>
+		</Item>
+		<Item class="Part" referent="RBX17">
+			<Properties>
+				<string name="Name">LampPost</string>
+				<CoordinateFrame name="CFrame">
+					18, 6, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1
+				</CoordinateFrame>
+				<Vector3 name="size">1, 12, 1</Vector3>
+				<Color3 name="Color3">0.200, 0.200, 0.220</Color3>
+				<bool name="Anchored">true</bool>
+				<bool name="CanCollide">true</bool>
+				<token name="Material">1088</token>
+			</Properties>
+			<Item class="PointLight" referent="RBX18">
+				<Properties>
+					<string name="Name">LampLight</string>
+					<float name="Brightness">2</float>
+					<float name="Range">26</float>
+					<Color3 name="Color">1, 0.850, 0.600</Color3>
+					<bool name="Enabled">true</bool>
+				</Properties>
+			</Item>
+		</Item>
+		<Item class="Model" referent="RBX19">
+			<Properties>
+				<string name="Name">Bench</string>
+			</Properties>
+			<Item class="Part" referent="RBX20">
+				<Properties>
+					<string name="Name">BenchSeat</string>
+					<CoordinateFrame name="CFrame">
+						6, 1.5, 8, 1, 0, 0, 0, 1, 0, 0, 0, 1
+					</CoordinateFrame>
+					<Vector3 name="size">6, 1, 2</Vector3>
+					<Color3 name="Color3">0.525, 0.325, 0.190</Color3>
+					<bool name="Anchored">true</bool>
+					<bool name="CanCollide">true</bool>
+					<token name="Material">512</token>
+				</Properties>
+			</Item>
+		</Item>
+	</Item>
+	<Item class="Lighting" referent="RBX21">
+		<Properties>
+			<string name="Name">Lighting</string>
+			<Color3 name="Ambient">0.600, 0.620, 0.680</Color3>
+			<Color3 name="OutdoorAmbient">0.620, 0.640, 0.700</Color3>
+			<Color3 name="FogColor">0.780, 0.830, 0.900</Color3>
+			<float name="FogStart">120</float>
+			<float name="FogEnd">900</float>
+			<float name="Brightness">2.4</float>
+			<float name="ClockTime">14.5</float>
+			<bool name="GlobalShadows">false</bool>
+		</Properties>
+		<Item class="Sky" referent="RBX22">
+			<Properties>
+				<Color3 name="SkyboxUp">0.350, 0.550, 0.900</Color3>
+				<Color3 name="SkyboxDn">0.780, 0.870, 0.970</Color3>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>
