@@ -65,7 +65,8 @@ function kindOf(type: string): AvatarAssetKind {
   const lower = type.toLowerCase();
   if (lower.includes('shirt')) return 'shirt';
   if (lower.includes('pants')) return 'pants';
-  if (lower === 'face' || lower.includes('face')) return 'face';
+  // Only the classic 2D face is a face. "FaceAccessory" (glasses, masks) is an accessory.
+  if (lower === 'face') return 'face';
   if (lower.includes('hair')) return 'hair';
   if (lower.includes('hat')) return 'hat';
   return 'accessory';

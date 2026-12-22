@@ -94,7 +94,9 @@ export class RobloxAvatarAdapter implements AvatarAdapter {
     if (!res.ok) throw new Error(`Proxy ${res.status}`);
 
     const contentType = res.headers.get('content-type') ?? '';
-    if (!contentType.includes('application/json')) throw new Error('Proxy JSON döndürmedi.');
+    if (!contentType.includes('application/json')) {
+      throw new Error('Sunucu proxy cevabı JSON değil. Statik yayında /api fonksiyonları çalışmıyor olabilir.');
+    }
 
     const data = (await res.json()) as RobloxAvatarResponse;
     if (!data || typeof data.id !== 'number') return null;
