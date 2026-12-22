@@ -84,6 +84,19 @@ function splitFaces(faces: Region[], from: number, to: number): Region[] {
   });
 }
 
+/** Applies a Roblox CFrame (9 rotation + 3 position values) to a mesh. */
+function applyCFrame(mesh: Mesh, cf: number[], inverse: boolean): void {
+  const m = new Matrix4().set(
+    cf[0], cf[1], cf[2], cf[9],
+    cf[3], cf[4], cf[5], cf[10],
+    cf[6], cf[7], cf[8], cf[11],
+    0, 0, 0, 1,
+  );
+  if (inverse) m.invert();
+  mesh.position.setFromMatrixPosition(m);
+  mesh.quaternion.setFromRotationMatrix(m);
+}
+
 export const RIG_HEIGHT = 5.25;
 export const RIG_HALF_WIDTH = 1.2;
 
@@ -517,32 +530,13 @@ export class AvatarRig {
         mesh.scale.set(accessory.meshScale[0], accessory.meshScale[1], accessory.meshScale[2]);
       }
       const acf = accessory.attachmentCFrame;
+      const hcf = accessory.handleCFrame;
       if (acf && acf.length >= 12) {
-        // Attachment CFrame is the connection point relative to the Handle.
-        // Place the Handle so the attachment point lands on the holder (head anchor):
-        //   attachment point in Handle space = -R^-1 * P, so Handle origin = anchor + R^-1 * P
-        const r00 = acf[0], r01 = acf[1], r02 = acf[2];
-        const r10 = acf[3], r11 = acf[4], r12 = acf[5];
-        const r20 = acf[6], r21 = acf[7], r22 = acf[8];
-        const px = acf[9], py = acf[10], pz = acf[11];
-        // inverse rotation = transpose; handle position = -R^T * P
-        const ipx = -(r00 * px + r10 * py + r20 * pz);
-        const ipy = -(r01 * px + r11 * py + r21 * pz);
-        const ipz = -(r02 * px + r12 * py + r22 * pz);
-        const m = new Matrix4();
-        m.set(r00, r10, r20, 0, r01, r11, r21, 0, r02, r12, r22, 0, 0, 0, 0, 1);
-        mesh.position.set(ipx, ipy, ipz);
-        mesh.quaternion.setFromRotationMatrix(m);
-      } else if (accessory.handleCFrame && accessory.handleCFrame.length >= 12) {
-        const cf = accessory.handleCFrame;
-        const r00 = cf[0], r01 = cf[1], r02 = cf[2];
-        const r10 = cf[3], r11 = cf[4], r12 = cf[5];
-        const r20 = cf[6], r21 = cf[7], r22 = cf[8];
-        const px = cf[9], py = cf[10], pz = cf[11];
-        const m = new Matrix4();
-        m.set(r00, r01, r02, px, r10, r11, r12, py, r20, r21, r22, pz, 0, 0, 0, 1);
-        mesh.position.set(px, py, pz);
-        mesh.quaternion.setFromRotationMatrix(m);
+        // Attachment CFrame: place the Handle so its attachment point lands
+        // on the holder anchor (inverse transform).
+        applyCFrame(mesh, acf, true);
+      } else if (hcf && hcf.length >= 12) {
+        applyCFrame(mesh, hcf, false);
       } else {
         const box = geometry.boundingBox;
         if (box) {
@@ -679,8 +673,6 @@ export class AvatarRig {
         return new Vector3(0, headY, 0);
       case 'face':
         return new Vector3(0, headY, -0.62);
-      case 'back':
-        return new Vector3(0, 3, 0);
       case 'shoulder':
         return new Vector3(0, 3.4, 0);
       default:
