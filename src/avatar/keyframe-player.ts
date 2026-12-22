@@ -114,24 +114,41 @@ export class KeyframePlayer {
     const speedMul = this.currentName === 'walk' ? Math.max(0.5, Math.min(2, Math.abs(speed) / 4)) : 1;
     this.currentTime += dt * speedMul;
 
-    let t = this.currentTime;
+    let u = this.currentTime;
     if (this.anim.loop) {
-      t = t % duration;
-      if (t < 0) t += duration;
+      u = u % duration;
+      if (u < 0) u += duration;
     } else {
-      t = Math.min(t, duration);
+      u = Math.min(u, duration);
     }
-    t = t + kfs[0].time;
+    const rel = kfs.map((k) => k.time - kfs[0].time);
+    const lastRel = rel[rel.length - 1];
 
-    let i = 0;
-    for (let k = 0; k < kfs.length - 1; k++) {
-      if (t >= kfs[k].time && t < kfs[k + 1].time) { i = k; break; }
-      if (t >= kfs[kfs.length - 1].time) { i = kfs.length - 2; }
+    let kfA: Keyframe;
+    let kfB: Keyframe;
+    let f = 0;
+    if (this.anim.loop && u >= lastRel) {
+      // wrap segment: last -> first (smooth slerp across boundary)
+      kfA = kfs[kfs.length - 1];
+      kfB = kfs[0];
+      const span = duration - lastRel;
+      f = span > 0 ? Math.max(0, Math.min(1, (u - lastRel) / span)) : 0;
+    } else {
+      let idx = 0;
+      for (let k = 0; k < kfs.length - 1; k++) {
+        if (u >= rel[k] && u < rel[k + 1]) { idx = k; break; }
+        if (u >= rel[kfs.length - 1]) idx = kfs.length - 2;
+      }
+      if (u >= rel[kfs.length - 1]) {
+        idx = kfs.length - 2;
+        f = 1;
+      } else {
+        const span = rel[idx + 1] - rel[idx];
+        f = span > 0 ? Math.max(0, Math.min(1, (u - rel[idx]) / span)) : 0;
+      }
+      kfA = kfs[idx];
+      kfB = kfs[Math.min(idx + 1, kfs.length - 1)];
     }
-    const kfA = kfs[i];
-    const kfB = kfs[Math.min(i + 1, kfs.length - 1)];
-    const span = kfB.time - kfA.time;
-    const f = span > 0 ? Math.max(0, Math.min(1, (t - kfA.time) / span)) : 0;
 
     const joints = ['HumanoidRootPart', 'Torso', 'Head', 'Left Arm', 'Right Arm', 'Left Leg', 'Right Leg'];
     for (const joint of joints) {

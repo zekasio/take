@@ -144,9 +144,11 @@ export class AvatarRig {
       size: [number, number, number],
       position: [number, number, number],
       parent: Object3D = this.group,
+      shape: 'box' | 'sphere' = 'box',
     ): Mesh => {
       const material = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.7, metalness: 0.05 });
-      const mesh = new Mesh(new BoxGeometry(size[0], size[1], size[2]), material);
+      const geometry = shape === 'sphere' ? new SphereGeometry(size[0] / 2, 24, 16) : new BoxGeometry(size[0], size[1], size[2]);
+      const mesh = new Mesh(geometry, material);
       mesh.position.set(position[0], position[1], position[2]);
       mesh.castShadow = !!this.options.castShadow;
       mesh.receiveShadow = false;
@@ -166,7 +168,7 @@ export class AvatarRig {
     };
 
     if (this.config.rig === 'R15') {
-      const head = make('head', 'head', [1.25 * sc.head, 1.25 * sc.head, 1.25 * sc.head], [0, 4.9 * sc.h, 0]);
+      const head = make('head', 'head', [1.25 * sc.head, 1.25 * sc.head, 1.25 * sc.head], [0, 4.9 * sc.h, 0], this.group, 'sphere');
       this.parts.set('head', head);
       make('upperTorso', 'torso', [2 * sc.w, 1.1 * sc.h, 1 * sc.d], [0, 3.7 * sc.h, 0]);
       make('lowerTorso', 'torso', [2 * sc.w, 0.8 * sc.h, 1 * sc.d], [0, 2.75 * sc.h, 0]);
@@ -187,7 +189,7 @@ export class AvatarRig {
         make(`${leg}Foot`, legPart, [1 * sc.w, 0.35 * sc.h, 1 * sc.d], [0, -2.275 * sc.h, 0], legPivot);
       }
     } else {
-      const head = make('head', 'head', [1.25 * sc.head, 1.25 * sc.head, 1.25 * sc.head], [0, 4.625 * sc.h, 0]);
+      const head = make('head', 'head', [1.25 * sc.head, 1.25 * sc.head, 1.25 * sc.head], [0, 4.625 * sc.h, 0], this.group, 'sphere');
       this.parts.set('head', head);
       const torso = make('torso', 'torso', [2 * sc.w, 2 * sc.h, 1 * sc.d], [0, 3 * sc.h, 0]);
       this.parts.set('torso', torso);
@@ -709,6 +711,7 @@ export class AvatarRig {
 
   private readonly animator = new AvatarAnimator();
   private readonly keyframePlayer = new KeyframePlayer();
+  private useKeyframes = false;
 
   setJointRotation(joint: string, q: Quaternion): void {
     const setRot = (obj: Object3D | undefined): void => {
@@ -744,7 +747,8 @@ export class AvatarRig {
   }
 
   update(dt: number, speed: number, grounded: boolean, verticalVelocity: number, sitting = false): void {
-    if (this.keyframePlayer.isReady()) {
+    if (this.keyframePlayer.isReady()) this.useKeyframes = true;
+    if (this.useKeyframes) {
       void this.keyframePlayer.update(this, dt, speed, grounded, verticalVelocity, sitting);
     } else {
       this.animator.update(this, dt, speed, grounded, verticalVelocity, sitting);
