@@ -93,6 +93,7 @@ export class AvatarPanel {
         this.emit();
         this.renderColors();
         this.renderAccessories();
+        this.refreshStatic();
         this.options.onToast('Avatar servisinden görünüm alındı.', 'info');
       }
     });
