@@ -82,6 +82,7 @@ function applyGradient(el: HTMLElement, node: RbxNode): void {
 function applyLayout(el: HTMLElement, node: RbxNode, _renderChild: (c: RbxNode, parent: HTMLElement) => void): void {
   const list = node.children.find((c) => c.className === 'UIListLayout');
   if (list) {
+    el.dataset.layout = 'list';
     el.style.display = 'flex';
     const fillDir = Number((list.props as any).FillDirection ?? 0);
     el.style.flexDirection = fillDir === 1 ? 'column' : 'row';
@@ -95,6 +96,7 @@ function applyLayout(el: HTMLElement, node: RbxNode, _renderChild: (c: RbxNode, 
   }
   const grid = node.children.find((c) => c.className === 'UIGridLayout');
   if (grid) {
+    el.dataset.layout = 'grid';
     el.style.display = 'grid';
     const cellSize = (grid.props as any).CellSize;
     if (cellSize) {
@@ -153,12 +155,18 @@ export function renderStarterGui(doc: RbxDocument, container: HTMLElement): void
 
       const el = document.createElement(isImage ? 'img' : isText ? (node.className === 'TextBox' ? 'input' : 'div') : 'div');
       el.className = `sg-${node.className}`;
-      el.style.position = 'absolute';
+      el.style.position = (parent as any)?.dataset?.layout ? 'relative' : 'absolute';
       const pos = (node.props as any).Position;
       const size = (node.props as any).Size;
       const css = udim2ToCss(pos, size, parent.clientWidth || window.innerWidth, parent.clientHeight || window.innerHeight);
-      el.style.left = css.left;
-      el.style.top = css.top;
+      const inLayout = !!(parent as any)?.dataset?.layout;
+      if (!inLayout) {
+        el.style.left = css.left;
+        el.style.top = css.top;
+      } else {
+        el.style.left = 'auto';
+        el.style.top = 'auto';
+      }
       el.style.width = css.width;
       el.style.height = css.height;
 
