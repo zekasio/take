@@ -8,7 +8,7 @@ import {
   brickColorToHex,
   type ApiRequest,
   type ApiResponse,
-} from './_lib';
+} from './_lib.js';
 
 /**
  * GET /api/roblox-avatar?username=<name>   (or ?userId=<id>)
