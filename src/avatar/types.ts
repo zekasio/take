@@ -24,6 +24,13 @@ export interface AccessoryConfig {
   meshId?: string;
   /** Roblox texture asset id that goes on the mesh. */
   textureId?: string;
+  /** Roblox Handle CFrame (9 rotation + 3 position floats). */
+  handleCFrame?: number[];
+  /** Roblox Handle color (RGB 0-255). */
+  handleColor?: number[];
+  /** Roblox SpecialMesh scale. */
+  meshScale?: number[];
+  attachmentCFrame?: number[];
 }
 
 export type RigType = 'R6' | 'R15';
@@ -150,6 +157,10 @@ function sanitizeAccessory(input: AccessoryConfig, index: number): AccessoryConf
     imageUrl: typeof input.imageUrl === 'string' ? input.imageUrl : undefined,
     meshId: typeof input.meshId === 'string' ? input.meshId : undefined,
     textureId: typeof input.textureId === 'string' ? input.textureId : undefined,
+    handleCFrame: Array.isArray(input.handleCFrame) ? input.handleCFrame.filter((n) => typeof n === 'number') : undefined,
+    handleColor: Array.isArray(input.handleColor) ? input.handleColor.filter((n) => typeof n === 'number') : undefined,
+    meshScale: Array.isArray(input.meshScale) ? input.meshScale.filter((n) => typeof n === 'number') : undefined,
+  attachmentCFrame: Array.isArray(input.attachmentCFrame) ? input.attachmentCFrame.filter((n) => typeof n === 'number') : undefined,
   };
 }
 

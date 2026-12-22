@@ -10,6 +10,7 @@ import {
   type ApiRequest,
   type ApiResponse,
 } from './_lib.js';
+import { parseAccessoryRbxm } from './_rbxm.js';
 
 /**
  * GET /api/roblox-avatar?username=<name>   (or ?userId=<id>)
@@ -108,15 +109,26 @@ async function assetKind(id: string): Promise<'mesh' | 'image' | 'other'> {
  * Reads an accessory model (RBXM) and returns the mesh and texture ids inside it.
  * Ids are not always in the same order, so each one is checked by its file header.
  */
-async function accessoryAssets(id: number): Promise<{ meshId: string | null; textureId: string | null }> {
+interface AccessoryModelInfo {
+  meshId: string | null;
+  textureId: string | null;
+  handleCFrame: number[] | null;
+  handleColor: [number, number, number] | null;
+  meshScale: [number, number, number] | null;
+  attachmentCFrame: number[] | null;
+}
+
+async function accessoryAssets(id: number): Promise<AccessoryModelInfo> {
+  const empty: AccessoryModelInfo = { meshId: null, textureId: null, handleCFrame: null, handleColor: null, meshScale: null, attachmentCFrame: null };
   try {
     const res = await robloxFetch(
       `https://assetdelivery.roblox.com/v1/asset/?id=${id}`,
       { headers: { Accept: '*/*' } },
       12000,
     );
-    if (!res.ok) return { meshId: null, textureId: null };
-    const ids = extractRbxAssetIds(Buffer.from(await res.arrayBuffer())).slice(0, 3);
+    if (!res.ok) return empty;
+    const buffer = Buffer.from(await res.arrayBuffer());
+    const ids = extractRbxAssetIds(buffer).slice(0, 6);
     let meshId: string | null = null;
     let textureId: string | null = null;
     for (const candidate of ids) {
@@ -125,9 +137,22 @@ async function accessoryAssets(id: number): Promise<{ meshId: string | null; tex
       if (kind === 'mesh' && !meshId) meshId = candidate;
       else if (kind === 'image' && !textureId) textureId = candidate;
     }
-    return { meshId, textureId };
+    let handleCFrame: number[] | null = null;
+    let handleColor: [number, number, number] | null = null;
+    let meshScale: [number, number, number] | null = null;
+    let attachmentCFrame: number[] | null = null;
+    try {
+      const parsed = await parseAccessoryRbxm(buffer);
+      handleCFrame = parsed.handleCFrame;
+      handleColor = parsed.handleColor;
+      meshScale = parsed.meshScale;
+      attachmentCFrame = parsed.attachmentCFrame;
+    } catch {
+      /* keep nulls */
+    }
+    return { meshId, textureId, handleCFrame, handleColor, meshScale, attachmentCFrame };
   } catch {
-    return { meshId: null, textureId: null };
+    return empty;
   }
 }
 
@@ -260,6 +285,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
             ...a,
             meshId: modelById.get(a.id)?.meshId ?? null,
             textureId: modelById.get(a.id)?.textureId ?? null,
+            handleCFrame: modelById.get(a.id)?.handleCFrame ?? null,
+            handleColor: modelById.get(a.id)?.handleColor ?? null,
+            meshScale: modelById.get(a.id)?.meshScale ?? null,
+            attachmentCFrame: modelById.get(a.id)?.attachmentCFrame ?? null,
           })),
         assets,
         avatarType: avatar.playerAvatarType ?? null,

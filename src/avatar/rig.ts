@@ -6,6 +6,7 @@ import {
   Mesh,
   MeshStandardMaterial,
   Object3D,
+  Matrix4,
   PlaneGeometry,
   SphereGeometry,
   Sprite,
@@ -419,15 +420,20 @@ export class AvatarRig {
       const anchor = this.anchorFor(accessory);
       const holder = new Group();
       holder.name = `accessory-${accessory.id}`;
-      holder.position.copy(anchor);
-      holder.position.add(new Vector3(...accessory.offset));
-      holder.rotation.copy(
-        new Euler(
-          (accessory.rotation[0] * Math.PI) / 180,
-          (accessory.rotation[1] * Math.PI) / 180,
-          (accessory.rotation[2] * Math.PI) / 180,
-        ),
-      );
+      if (accessory.meshId) {
+        // The mesh carries its own Handle CFrame; do not add the billboard offset.
+        holder.position.copy(anchor);
+      } else {
+        holder.position.copy(anchor);
+        holder.position.add(new Vector3(...accessory.offset));
+        holder.rotation.copy(
+          new Euler(
+            (accessory.rotation[0] * Math.PI) / 180,
+            (accessory.rotation[1] * Math.PI) / 180,
+            (accessory.rotation[2] * Math.PI) / 180,
+          ),
+        );
+      }
 
       if (accessory.meshId) {
         void this.loadRbxAccessory(accessory, holder);
@@ -474,15 +480,56 @@ export class AvatarRig {
       geometry.setIndex(new BufferAttribute(data.indices, 1));
       geometry.computeBoundingBox();
 
-      const material = new MeshStandardMaterial({ side: DoubleSide, roughness: 0.62, metalness: 0 });
+      // Textured accessories keep their texture colors: tinting with the default
+      // Part color (gray) would dim them. Only apply handleColor to untextured meshes.
+      let colorHex: string;
+      if (accessory.textureId) {
+        colorHex = '#ffffff';
+      } else if (accessory.handleColor) {
+        colorHex = `#${accessory.handleColor.map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0')).join('')}`;
+      } else {
+        colorHex = accessory.color;
+      }
+      const material = new MeshStandardMaterial({ side: DoubleSide, roughness: 0.62, metalness: 0, color: new Color(colorHex) });
       const mesh = new Mesh(geometry, material);
-      const box = geometry.boundingBox;
-      if (box) {
-        const width = box.max.x - box.min.x;
-        const height = box.max.y - box.min.y;
-        const headTop = 0.625;
-        // Tall models (a kemono head) cover the head; flat ones (bow, crown) rest on top.
-        mesh.position.y = height > width * 0.85 ? -(box.min.y + box.max.y) / 2 : headTop - box.min.y;
+      if (accessory.meshScale && accessory.meshScale.length >= 3) {
+        mesh.scale.set(accessory.meshScale[0], accessory.meshScale[1], accessory.meshScale[2]);
+      }
+      const acf = accessory.attachmentCFrame;
+      if (acf && acf.length >= 12) {
+        // Attachment CFrame is the connection point relative to the Handle.
+        // Place the Handle so the attachment point lands on the holder (head anchor):
+        //   HandleWorld = headAnchor * inverse(attachmentCFrame)
+        const r00 = acf[0], r01 = acf[1], r02 = acf[2];
+        const r10 = acf[3], r11 = acf[4], r12 = acf[5];
+        const r20 = acf[6], r21 = acf[7], r22 = acf[8];
+        const px = acf[9], py = acf[10], pz = acf[11];
+        // inverse rotation = transpose; handle position = -R^T * P
+        const ipx = -(r00 * px + r10 * py + r20 * pz);
+        const ipy = -(r01 * px + r11 * py + r21 * pz);
+        const ipz = -(r02 * px + r12 * py + r22 * pz);
+        const m = new Matrix4();
+        m.set(r00, r10, r20, 0, r01, r11, r21, 0, r02, r12, r22, 0, 0, 0, 0, 1);
+        mesh.position.set(ipx, ipy, ipz);
+        mesh.quaternion.setFromRotationMatrix(m);
+      } else if (accessory.handleCFrame && accessory.handleCFrame.length >= 12) {
+        const cf = accessory.handleCFrame;
+        const r00 = cf[0], r01 = cf[1], r02 = cf[2];
+        const r10 = cf[3], r11 = cf[4], r12 = cf[5];
+        const r20 = cf[6], r21 = cf[7], r22 = cf[8];
+        const px = cf[9], py = cf[10], pz = cf[11];
+        const m = new Matrix4();
+        m.set(r00, r01, r02, px, r10, r11, r12, py, r20, r21, r22, pz, 0, 0, 0, 1);
+        mesh.position.set(px, py, pz);
+        mesh.quaternion.setFromRotationMatrix(m);
+      } else {
+        const box = geometry.boundingBox;
+        if (box) {
+          const width = box.max.x - box.min.x;
+          const height = box.max.y - box.min.y;
+          const headTop = 0.625;
+          mesh.position.y = height > width * 0.85 ? -(box.min.y + box.max.y) / 2 : headTop - box.min.y;
+        }
       }
       holder.add(mesh);
 

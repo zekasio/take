@@ -45,6 +45,10 @@ export interface RobloxAvatarResponse {
     url: string;
     meshId?: string | null;
     textureId?: string | null;
+    handleCFrame?: number[] | null;
+    handleColor?: number[] | null;
+    meshScale?: number[] | null;
+  attachmentCFrame?: number[] | null;
   }>;
   avatarType?: string | null;
   hasSession?: boolean;
@@ -211,18 +215,25 @@ function accessoriesFrom(list: RobloxAvatarResponse['accessories']): AccessoryCo
       shoulder: { size: [1, 1, 1], offset: [1, 0.6, -0.45] },
     };
     const { size, offset } = layout[kind];
-    out.push({
+          const color = item.handleColor
+        ? `#${item.handleColor.map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0')).join('')}`
+        : '#a3a2a5';
+      out.push({
       id: `rbx-${item.id}`,
       kind,
       name: item.name.slice(0, 30),
       shape: 'box',
-      color: '#a3a2a5',
+      color,
       size,
       offset,
       rotation: [0, 0, 0],
       imageUrl: `/api/roblox-asset?id=${item.id}&thumb=1`,
       meshId: item.meshId ?? undefined,
       textureId: item.textureId ?? undefined,
+      handleCFrame: item.handleCFrame ?? undefined,
+      handleColor: item.handleColor ?? undefined,
+      meshScale: item.meshScale ?? undefined,
+      attachmentCFrame: item.attachmentCFrame ?? undefined,
     });
   }
   return out;
