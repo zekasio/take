@@ -7,6 +7,7 @@ import {
   MeshStandardMaterial,
   Object3D,
   Matrix4,
+  Quaternion,
   PlaneGeometry,
   SphereGeometry,
   Sprite,
@@ -23,6 +24,7 @@ import {
 } from 'three';
 import { parseRbxMesh } from './rbx-mesh';
 import { AvatarAnimator } from './animator';
+import { KeyframePlayer } from './keyframe-player';
 import type { AccessoryConfig, AvatarConfig, BodyPart } from './types';
 import { downscaleTexture } from '../engine/textures';
 
@@ -706,9 +708,48 @@ export class AvatarRig {
   }
 
   private readonly animator = new AvatarAnimator();
+  private readonly keyframePlayer = new KeyframePlayer();
+
+  setJointRotation(joint: string, q: Quaternion): void {
+    const setRot = (obj: Object3D | undefined): void => {
+      if (obj) obj.quaternion.copy(q);
+    };
+    switch (joint) {
+      case 'Head':
+        setRot(this.parts.get('head'));
+        break;
+      case 'Torso':
+        if (this.config.rig === 'R15') {
+          setRot(this.pieceMeshes.get('upperTorso'));
+          setRot(this.pieceMeshes.get('lowerTorso'));
+        } else {
+          setRot(this.parts.get('torso'));
+        }
+        break;
+      case 'Left Arm':
+        setRot(this.pivots.get('leftArm'));
+        break;
+      case 'Right Arm':
+        setRot(this.pivots.get('rightArm'));
+        break;
+      case 'Left Leg':
+        setRot(this.pivots.get('leftLeg'));
+        break;
+      case 'Right Leg':
+        setRot(this.pivots.get('rightLeg'));
+        break;
+      default:
+        break;
+    }
+  }
 
   update(dt: number, speed: number, grounded: boolean, verticalVelocity: number, sitting = false): void {
-    this.animator.update(this, dt, speed, grounded, verticalVelocity, sitting);
+    if (this.keyframePlayer.isReady()) {
+      void this.keyframePlayer.update(this, dt, speed, grounded, verticalVelocity, sitting);
+    } else {
+      this.animator.update(this, dt, speed, grounded, verticalVelocity, sitting);
+      void this.keyframePlayer.update(this, dt, speed, grounded, verticalVelocity, sitting);
+    }
   }
 
   resetPose(): void {

@@ -14,16 +14,16 @@ export class ChatPanel {
   private readonly input: HTMLInputElement;
   private readonly toggleButton: HTMLButtonElement;
   private readonly options: ChatOptions;
-  private open = true;
+  private open = false;
 
   constructor(options: ChatOptions) {
     this.options = options;
-    this.root = h('section', 'chat open');
+    this.root = h('section', 'chat collapsed');
     this.root.setAttribute('aria-label', 'Sohbet');
 
     const header = h('header', 'chat-header');
     const title = h('span', 'chat-title', 'Sohbet');
-    this.toggleButton = h('button', 'chat-toggle', '–');
+    this.toggleButton = h('button', 'chat-toggle', '+');
     this.toggleButton.type = 'button';
     this.toggleButton.title = 'Sohbeti aç/kapat';
     this.toggleButton.addEventListener('click', () => this.setOpen(!this.open));
