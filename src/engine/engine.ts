@@ -261,10 +261,23 @@ export class Engine {
   }
 
   setAvatar(config: AvatarConfig): void {
-    this.avatarConfig = sanitizeAvatar(config);
-    this.rig.config = this.avatarConfig;
-    this.rig.apply(this.avatarConfig);
-    this.network.setProfile(this.playerName, this.avatarConfig);
+    const next = sanitizeAvatar(config);
+    if (this.rig.config.rig !== next.rig) {
+      // The rig type decides the body pieces, so a switch needs a fresh rig.
+      const position = this.rig.group.position.clone();
+      const rotation = this.rig.group.rotation.clone();
+      this.scene.remove(this.rig.group);
+      this.rig.dispose();
+      this.rig = new AvatarRig(next, { castShadow: this.quality.settings.shadows });
+      this.rig.group.position.copy(position);
+      this.rig.group.rotation.copy(rotation);
+      this.scene.add(this.rig.group);
+    } else {
+      this.rig.config = next;
+      this.rig.apply(next);
+    }
+    this.avatarConfig = next;
+    this.network.setProfile(this.playerName, next);
   }
 
   setPlayerName(name: string): void {

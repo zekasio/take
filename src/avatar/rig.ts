@@ -65,6 +65,20 @@ const LEFT_LIMB_FACES: Region[] = [
   [308, 355, 64, 128], // -Z
 ];
 
+/** R15 proportions (studs). Every limb is three pieces so the body looks less blocky. */
+const R15 = {
+  head: { size: [1.25, 1.25, 1.25], center: [0, 4.9, 0] },
+  upperTorso: { size: [2, 1.1, 1], center: [0, 3.7, 0] },
+  lowerTorso: { size: [2, 0.8, 1], center: [0, 2.75, 0] },
+};
+
+function splitFaces(faces: Region[], from: number, to: number): Region[] {
+  return faces.map(([x, y, w, h]) => {
+    const oy = Math.round(y + h * from);
+    return [x, oy, w, Math.max(1, Math.round(h * (to - from)))] as Region;
+  });
+}
+
 export const RIG_HEIGHT = 5.25;
 export const RIG_HALF_WIDTH = 1.2;
 
@@ -80,8 +94,10 @@ export class AvatarRig {
   config: AvatarConfig;
   private readonly parts = new Map<BodyPart, Mesh>();
   private readonly pivots = new Map<BodyPart, Object3D>();
-  private readonly materials = new Map<string, MeshStandardMaterial>();
-  private readonly clothingMaterials = new Map<BodyPart, MeshStandardMaterial[]>();
+  private readonly pieceMeshes = new Map<string, Mesh>();
+  private readonly pieceBase = new Map<string, MeshStandardMaterial>();
+  private readonly pieceOwner = new Map<string, BodyPart>();
+  private readonly clothingMaterials = new Map<string, MeshStandardMaterial[]>();
   private readonly accessoryGroup = new Group();
   private readonly textures: Texture[] = [];
   private readonly options: RigOptions;
@@ -99,36 +115,72 @@ export class AvatarRig {
   }
 
   private build(): void {
-    const makePart = (part: BodyPart, geometry: Mesh['geometry'], position: Vector3): void => {
+    const make = (
+      name: string,
+      owner: BodyPart,
+      size: [number, number, number],
+      position: [number, number, number],
+      parent: Object3D = this.group,
+    ): Mesh => {
       const material = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0 });
-      const mesh = new Mesh(geometry, material);
-      mesh.position.copy(position);
+      const mesh = new Mesh(new BoxGeometry(size[0], size[1], size[2]), material);
+      mesh.position.set(position[0], position[1], position[2]);
       mesh.castShadow = !!this.options.castShadow;
       mesh.receiveShadow = false;
-      this.group.add(mesh);
-      this.parts.set(part, mesh);
-      this.materials.set(part, material);
+      parent.add(mesh);
+      this.pieceMeshes.set(name, mesh);
+      this.pieceBase.set(name, material);
+      this.pieceOwner.set(name, owner);
+      return mesh;
     };
 
-    makePart('head', new BoxGeometry(R6.head.size.x, R6.head.size.y, R6.head.size.z), R6.head.center);
-    makePart('torso', new BoxGeometry(R6.torso.size.x, R6.torso.size.y, R6.torso.size.z), R6.torso.center);
-
-    for (const part of ['leftArm', 'rightArm', 'leftLeg', 'rightLeg'] as const) {
-      const data = R6[part];
+    const makePivot = (part: BodyPart, position: [number, number, number]): Object3D => {
       const pivot = new Object3D();
-      pivot.position.copy(data.pivot);
-      const mesh = new Mesh(new BoxGeometry(data.size.x, data.size.y, data.size.z), new MeshStandardMaterial({
-        color: 0xffffff,
-        roughness: 0.62,
-        metalness: 0,
-      }));
-      mesh.position.set(0, -data.size.y / 2, 0);
-      mesh.castShadow = !!this.options.castShadow;
-      pivot.add(mesh);
+      pivot.position.set(position[0], position[1], position[2]);
       this.group.add(pivot);
       this.pivots.set(part, pivot);
-      this.parts.set(part, mesh);
-      this.materials.set(part, mesh.material as MeshStandardMaterial);
+      return pivot;
+    };
+
+    if (this.config.rig === 'R15') {
+      const head = make('head', 'head', R15.head.size as [number, number, number], R15.head.center as [number, number, number]);
+      this.parts.set('head', head);
+      make('upperTorso', 'torso', R15.upperTorso.size as [number, number, number], R15.upperTorso.center as [number, number, number]);
+      make('lowerTorso', 'torso', R15.lowerTorso.size as [number, number, number], R15.lowerTorso.center as [number, number, number]);
+
+      for (const side of [-1, 1] as const) {
+        const armPart: BodyPart = side === 1 ? 'leftArm' : 'rightArm';
+        const armPivot = makePivot(armPart, [side * 1.45, 4.15, 0]);
+        const arm = `${side === 1 ? 'left' : 'right'}`;
+        make(`${arm}UpperArm`, armPart, [0.9, 1, 0.9], [0, -0.5, 0], armPivot);
+        make(`${arm}LowerArm`, armPart, [0.9, 0.9, 0.9], [0, -1.45, 0], armPivot);
+        make(`${arm}Hand`, armPart, [0.9, 0.3, 0.9], [0, -2.05, 0], armPivot);
+
+        const legPart: BodyPart = side === 1 ? 'leftLeg' : 'rightLeg';
+        const legPivot = makePivot(legPart, [side * 0.5, 2.45, 0]);
+        const leg = `${side === 1 ? 'left' : 'right'}`;
+        make(`${leg}UpperLeg`, legPart, [1, 1.1, 1], [0, -0.55, 0], legPivot);
+        make(`${leg}LowerLeg`, legPart, [1, 1, 1], [0, -1.6, 0], legPivot);
+        make(`${leg}Foot`, legPart, [1, 0.35, 1], [0, -2.275, 0], legPivot);
+      }
+    } else {
+      const head = make('head', 'head', [R6.head.size.x, R6.head.size.y, R6.head.size.z], [R6.head.center.x, R6.head.center.y, R6.head.center.z]);
+      this.parts.set('head', head);
+      const torso = make('torso', 'torso', [R6.torso.size.x, R6.torso.size.y, R6.torso.size.z], [R6.torso.center.x, R6.torso.center.y, R6.torso.center.z]);
+      this.parts.set('torso', torso);
+
+      for (const part of ['leftArm', 'rightArm', 'leftLeg', 'rightLeg'] as const) {
+        const data = R6[part];
+        const pivot = makePivot(part, [data.pivot.x, data.pivot.y, data.pivot.z]);
+        const mesh = make(
+          part,
+          part,
+          [data.size.x, data.size.y, data.size.z],
+          [0, -data.size.y / 2, 0],
+          pivot,
+        );
+        this.parts.set(part, mesh);
+      }
     }
 
     this.group.add(this.accessoryGroup);
@@ -166,10 +218,9 @@ export class AvatarRig {
 
   apply(config: AvatarConfig): void {
     this.config = config;
-    for (const part of this.parts.keys()) {
-      const color = config.bodyColors[part] ?? '#ffffff';
-      const material = this.materials.get(part);
-      if (material) material.color.set(color);
+    for (const [piece, owner] of this.pieceOwner) {
+      const material = this.pieceBase.get(piece);
+      if (material) material.color.set(config.bodyColors[owner] ?? '#ffffff');
     }
     this.group.scale.setScalar(config.scale);
     this.rebuildAccessories();
@@ -256,36 +307,56 @@ export class AvatarRig {
     this.textures.push(texture);
   }
 
+  /** Which body pieces wear the shirt and the pants, and which template region each face uses. */
+  private clothingTargets(): Array<{ garment: 'shirt' | 'pants'; piece: string; faces: Region[] }> {
+    if (this.config.rig === 'R15') {
+      const arm = (side: 'left' | 'right', limb: Region[]) => [
+        { garment: 'shirt' as const, piece: `${side}UpperArm`, faces: splitFaces(limb, 0, 0.5) },
+        { garment: 'shirt' as const, piece: `${side}LowerArm`, faces: splitFaces(limb, 0.5, 0.85) },
+        { garment: 'shirt' as const, piece: `${side}Hand`, faces: splitFaces(limb, 0.85, 1) },
+      ];
+      const leg = (side: 'left' | 'right', limb: Region[]) => [
+        { garment: 'pants' as const, piece: `${side}UpperLeg`, faces: splitFaces(limb, 0, 0.55) },
+        { garment: 'pants' as const, piece: `${side}LowerLeg`, faces: splitFaces(limb, 0.55, 0.9) },
+        { garment: 'pants' as const, piece: `${side}Foot`, faces: splitFaces(limb, 0.9, 1) },
+      ];
+      return [
+        { garment: 'shirt', piece: 'upperTorso', faces: splitFaces(TORSO_FACES, 0, 0.55) },
+        { garment: 'shirt', piece: 'lowerTorso', faces: splitFaces(TORSO_FACES, 0.45, 1) },
+        ...arm('left', LEFT_LIMB_FACES),
+        ...arm('right', RIGHT_LIMB_FACES),
+        ...leg('left', LEFT_LIMB_FACES),
+        ...leg('right', RIGHT_LIMB_FACES),
+      ];
+    }
+    return [
+      { garment: 'shirt', piece: 'torso', faces: TORSO_FACES },
+      { garment: 'shirt', piece: 'leftArm', faces: LEFT_LIMB_FACES },
+      { garment: 'shirt', piece: 'rightArm', faces: RIGHT_LIMB_FACES },
+      { garment: 'pants', piece: 'leftLeg', faces: LEFT_LIMB_FACES },
+      { garment: 'pants', piece: 'rightLeg', faces: RIGHT_LIMB_FACES },
+    ];
+  }
+
   private setClothing(shirt: string | null, pants: string | null): void {
     const loader = new TextureLoader();
-    const targets: Array<{ url: string | null; parts: Array<{ part: BodyPart; faces: Region[] }> }> = [
-      {
-        url: shirt,
-        parts: [
-          { part: 'torso', faces: TORSO_FACES },
-          { part: 'leftArm', faces: LEFT_LIMB_FACES },
-          { part: 'rightArm', faces: RIGHT_LIMB_FACES },
-        ],
-      },
-      {
-        url: pants,
-        parts: [
-          { part: 'leftLeg', faces: LEFT_LIMB_FACES },
-          { part: 'rightLeg', faces: RIGHT_LIMB_FACES },
-        ],
-      },
-    ];
+    const targets = this.clothingTargets();
+    for (const target of targets) this.clearClothing(target.piece);
 
-    for (const target of targets) {
-      for (const { part } of target.parts) this.clearClothing(part);
-      if (!target.url) continue;
+    const garments: Array<{ garment: 'shirt' | 'pants'; url: string | null }> = [
+      { garment: 'shirt', url: shirt },
+      { garment: 'pants', url: pants },
+    ];
+    for (const { garment, url } of garments) {
+      if (!url) continue;
+      const pieces = targets.filter((t) => t.garment === garment);
       loader.load(
-        target.url,
+        url,
         (texture) => {
           const scaled = downscaleTexture(texture, 512);
           scaled.colorSpace = 'srgb';
           this.textures.push(scaled);
-          for (const { part, faces } of target.parts) this.applyClothing(part, scaled, faces);
+          for (const { piece, faces } of pieces) this.applyClothing(piece, scaled, faces);
         },
         undefined,
         () => {
@@ -296,8 +367,8 @@ export class AvatarRig {
   }
 
   /** Crops the template regions onto the six box faces so sleeves and torso get their own part. */
-  private applyClothing(part: BodyPart, texture: Texture, faces: Region[]): void {
-    const mesh = this.parts.get(part);
+  private applyClothing(piece: string, texture: Texture, faces: Region[]): void {
+    const mesh = this.pieceMeshes.get(piece);
     if (!mesh) return;
     const materials: MeshStandardMaterial[] = [];
     for (let i = 0; i < 6; i++) {
@@ -307,28 +378,31 @@ export class AvatarRig {
       faceTexture.offset.set(x / CLOTH_W, (CLOTH_H - y - h) / CLOTH_H);
       faceTexture.colorSpace = 'srgb';
       faceTexture.needsUpdate = true;
-      materials.push(new MeshStandardMaterial({ map: faceTexture, roughness: 0.62, metalness: 0 }));
+      // Clothing PNGs have transparent holes (fur, torn edges). Cut them out so the body color shows.
+      materials.push(
+        new MeshStandardMaterial({ map: faceTexture, roughness: 0.62, metalness: 0, alphaTest: 0.5 }),
+      );
     }
-    this.clothingMaterials.get(part)?.forEach((m) => {
-      m.map?.dispose();
-      m.dispose();
-    });
-    this.clothingMaterials.set(part, materials);
+    this.disposeClothing(piece);
+    this.clothingMaterials.set(piece, materials);
     mesh.material = materials;
   }
 
-  private clearClothing(part: BodyPart): void {
-    const mesh = this.parts.get(part);
-    const base = this.materials.get(part);
+  private disposeClothing(piece: string): void {
+    const old = this.clothingMaterials.get(piece);
+    if (!old) return;
+    old.forEach((m) => {
+      m.map?.dispose();
+      m.dispose();
+    });
+    this.clothingMaterials.delete(piece);
+  }
+
+  private clearClothing(piece: string): void {
+    const mesh = this.pieceMeshes.get(piece);
+    const base = this.pieceBase.get(piece);
     if (!mesh || !base) return;
-    const old = this.clothingMaterials.get(part);
-    if (old) {
-      old.forEach((m) => {
-        m.map?.dispose();
-        m.dispose();
-      });
-      this.clothingMaterials.delete(part);
-    }
+    this.disposeClothing(piece);
     mesh.material = base;
   }
 
@@ -393,8 +467,8 @@ export class AvatarRig {
       metalness: 0,
     });
     const mesh = new Mesh(geometry, material);
-    // The avatar faces -Z; PlaneGeometry faces +Z by default.
-    mesh.rotation.y = Math.PI;
+    // The avatar faces -Z; PlaneGeometry faces +Z by default. Back items face the other way.
+    mesh.rotation.y = accessory.kind === 'back' ? 0 : Math.PI;
     holder.add(mesh);
     new TextureLoader().load(
       accessory.imageUrl!,
@@ -412,12 +486,13 @@ export class AvatarRig {
   }
 
   private anchorFor(accessory: AccessoryConfig): Vector3 {
+    const headY = this.config.rig === 'R15' ? 4.9 : 4.625;
     switch (accessory.kind) {
       case 'hair':
       case 'hat':
-        return new Vector3(0, 4.625, 0);
+        return new Vector3(0, headY, 0);
       case 'face':
-        return new Vector3(0, 4.625, -0.62);
+        return new Vector3(0, headY, -0.62);
       case 'back':
         return new Vector3(0, 3, 0);
       case 'shoulder':

@@ -22,9 +22,12 @@ export interface AccessoryConfig {
   imageUrl?: string;
 }
 
+export type RigType = 'R6' | 'R15';
+
 export interface AvatarConfig {
   version: 1;
   name: string;
+  rig: RigType;
   scale: number;
   bodyColors: Record<BodyPart, string>;
   faceUrl: string | null;
@@ -39,6 +42,7 @@ export const BODY_PARTS: BodyPart[] = ['head', 'torso', 'leftArm', 'rightArm', '
 export const DEFAULT_AVATAR: AvatarConfig = {
   version: 1,
   name: 'Player',
+  rig: 'R6',
   scale: 1,
   bodyColors: {
     head: '#f5cd30',
@@ -98,6 +102,7 @@ export function sanitizeAvatar(input: unknown): AvatarConfig {
   if (!input || typeof input !== 'object') return base;
   const raw = input as Partial<AvatarConfig>;
   if (typeof raw.name === 'string') base.name = raw.name.slice(0, 20);
+  if (raw.rig === 'R15' || raw.rig === 'R6') base.rig = raw.rig;
   if (typeof raw.scale === 'number') base.scale = Math.min(2, Math.max(0.5, raw.scale));
   if (raw.bodyColors && typeof raw.bodyColors === 'object') {
     for (const part of BODY_PARTS) {

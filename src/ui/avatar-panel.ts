@@ -46,6 +46,7 @@ export class AvatarPanel {
   private readonly accessoriesRoot: HTMLElement;
   private readonly scaleInput: HTMLInputElement;
   private readonly animInput: HTMLInputElement;
+  private readonly rigInput: HTMLSelectElement;
   private readonly faceUrlInput: HTMLInputElement;
   private readonly shirtUrlInput: HTMLInputElement;
   private readonly pantsUrlInput: HTMLInputElement;
@@ -176,7 +177,21 @@ export class AvatarPanel {
       this.config.animations = this.animInput.checked;
       this.emit();
     });
-    misc.append(labeled('Boyut', this.scaleInput), labeled('Animasyonlar', this.animInput));
+    this.rigInput = h('select', 'select');
+    for (const rig of ['R6', 'R15'] as const) {
+      const opt = h('option', '', rig);
+      opt.value = rig;
+      this.rigInput.appendChild(opt);
+    }
+    this.rigInput.addEventListener('change', () => {
+      this.config.rig = this.rigInput.value === 'R15' ? 'R15' : 'R6';
+      this.emit();
+    });
+    misc.append(
+      labeled('Gövde tipi', this.rigInput),
+      labeled('Boyut', this.scaleInput),
+      labeled('Animasyonlar', this.animInput),
+    );
     body.appendChild(misc);
 
     // JSON.
@@ -432,6 +447,7 @@ export class AvatarPanel {
     this.shirtUrlInput.value = this.config.shirtUrl ?? '';
     this.pantsUrlInput.value = this.config.pantsUrl ?? '';
     this.scaleInput.value = String(this.config.scale);
+    this.rigInput.value = this.config.rig;
     this.animInput.checked = this.config.animations;
   }
 

@@ -38,6 +38,7 @@ export interface RobloxAvatarResponse {
   pantsUrl?: string | null;
   faceUrl?: string | null;
   accessories?: Array<{ id: number; name: string; kind: string; type: string; url: string }>;
+  avatarType?: string | null;
   hasSession?: boolean;
   warning?: string | null;
 }
@@ -167,6 +168,7 @@ export function configFromResponse(data: RobloxAvatarResponse): AvatarConfig {
   config.faceUrl = data.faceUrl ?? null;
   config.shirtUrl = data.shirtUrl ?? null;
   config.pantsUrl = data.pantsUrl ?? null;
+  config.rig = data.avatarType === 'R15' ? 'R15' : 'R6';
   config.accessories = accessoriesFrom(data.accessories);
   return config;
 }
@@ -192,11 +194,13 @@ function accessoriesFrom(list: RobloxAvatarResponse['accessories']): AccessoryCo
     const index = out.filter((a) => a.kind === kind).length;
     const layout: Record<AccessoryKind, { size: [number, number, number]; offset: [number, number, number] }> = {
       // Every hat sits at the head top; later items get a tiny z step so they stack like Roblox.
-      hat: { size: [1.7, 1.7, 1], offset: [0, 0.8, 0.02 + index * 0.004] },
-      hair: { size: [1.8, 1.4, 1], offset: [0, 0.5, 0.05 + index * 0.004] },
-      face: { size: [1.2, 0.6, 1], offset: [0, 0.05, -0.16] },
-      back: { size: [1.9, 1.9, 1], offset: [0, 0.4, 0.66] },
-      shoulder: { size: [1, 1, 1], offset: [1.1, 0.7, 0] },
+      // z stays in front of the head so the image does not sink into the head box.
+      hat: { size: [2.6, 2.6, 1], offset: [0, 1.35, -0.66 - index * 0.004] },
+      hair: { size: [2.3, 2.1, 1], offset: [0, 0.5, -0.66 - index * 0.004] },
+      // Glasses sit in front of hats, otherwise a kemono head hides them.
+      face: { size: [1.15, 0.9, 1], offset: [0, 0.45, -0.8] },
+      back: { size: [2.2, 2.2, 1], offset: [0, 0.5, 0.7] },
+      shoulder: { size: [1.2, 1.2, 1], offset: [1, 0.6, -0.45] },
     };
     const { size, offset } = layout[kind];
     out.push({
