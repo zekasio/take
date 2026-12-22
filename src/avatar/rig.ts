@@ -352,7 +352,7 @@ export class AvatarRig {
       );
 
       if (accessory.imageUrl) {
-        this.addSpriteAccessory(accessory, holder);
+        this.addPlaneAccessory(accessory, holder);
       } else if (accessory.modelUrl) {
         holder.scale.set(...accessory.size);
         void this.loadAccommodatingModel(accessory, holder);
@@ -379,12 +379,23 @@ export class AvatarRig {
     }
   }
 
-  /** Roblox accessories come as meshes; their transparent thumbnail is a good stand-in. */
-  private addSpriteAccessory(accessory: AccessoryConfig, holder: Group): void {
-    const material = new SpriteMaterial({ transparent: true, depthWrite: false });
-    const sprite = new Sprite(material);
-    sprite.scale.set(accessory.size[0], accessory.size[1], 1);
-    holder.add(sprite);
+  /**
+   * Roblox accessories come as meshes; their transparent thumbnail is a good stand-in.
+   * The plane is fixed to the body (it does not billboard), so the item turns with the head.
+   */
+  private addPlaneAccessory(accessory: AccessoryConfig, holder: Group): void {
+    const geometry = new PlaneGeometry(accessory.size[0], accessory.size[1]);
+    const material = new MeshStandardMaterial({
+      transparent: true,
+      alphaTest: 0.05,
+      depthWrite: false,
+      roughness: 0.8,
+      metalness: 0,
+    });
+    const mesh = new Mesh(geometry, material);
+    // The avatar faces -Z; PlaneGeometry faces +Z by default.
+    mesh.rotation.y = Math.PI;
+    holder.add(mesh);
     new TextureLoader().load(
       accessory.imageUrl!,
       (texture) => {
@@ -395,7 +406,7 @@ export class AvatarRig {
       },
       undefined,
       () => {
-        /* Keep the empty sprite when the thumbnail is blocked. */
+        /* Keep the empty plane when the thumbnail is blocked. */
       },
     );
   }
