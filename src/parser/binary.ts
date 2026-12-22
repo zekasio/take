@@ -382,7 +382,7 @@ function readPropArray(r: Reader, type: number, count: number, sharedStrings: st
         const n = r.u32();
         const pts: unknown[] = [];
         for (let k = 0; k < n; k++) {
-          pts.push({ time: r.f32(), value: r.f32(), envelope: r.u8() });
+          pts.push({ time: r.f32(), value: r.f32(), envelope: r.f32() });
         }
         out.push(pts);
       }
@@ -417,11 +417,19 @@ function readPropArray(r: Reader, type: number, count: number, sharedStrings: st
     case 0x19: { // PhysicalProperties
       const out: unknown[] = [];
       for (let i = 0; i < count; i++) {
-        const custom = r.u8() !== 0;
+        const flags = r.u8();
+        const custom = (flags & 0x01) !== 0;
+        const acoustic = (flags & 0x02) !== 0;
         if (custom) {
-          out.push({ custom: true, density: r.f32(), friction: r.f32(), elasticity: r.f32(), frictionWeight: r.f32(), elasticityWeight: r.f32() });
+          const density = r.f32();
+          const friction = r.f32();
+          const elasticity = r.f32();
+          const frictionWeight = r.f32();
+          const elasticityWeight = r.f32();
+          const acousticAbsorption = acoustic ? r.f32() : 1.0;
+          out.push({ custom: true, density, friction, elasticity, frictionWeight, elasticityWeight, acousticAbsorption });
         } else {
-          out.push({ custom: false, enum: r.u32() });
+          out.push({ custom: false });
         }
       }
       return out;
