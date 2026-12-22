@@ -525,10 +525,10 @@ export class AvatarRig {
         const r10 = acf[3], r11 = acf[4], r12 = acf[5];
         const r20 = acf[6], r21 = acf[7], r22 = acf[8];
         const px = acf[9], py = acf[10], pz = acf[11];
-        // inverse rotation = transpose; handle position = +R^T * P
-        const ipx = r00 * px + r10 * py + r20 * pz;
-        const ipy = r01 * px + r11 * py + r21 * pz;
-        const ipz = r02 * px + r12 * py + r22 * pz;
+        // inverse rotation = transpose; handle position = -R^T * P
+        const ipx = -(r00 * px + r10 * py + r20 * pz);
+        const ipy = -(r01 * px + r11 * py + r21 * pz);
+        const ipz = -(r02 * px + r12 * py + r22 * pz);
         const m = new Matrix4();
         m.set(r00, r10, r20, 0, r01, r11, r21, 0, r02, r12, r22, 0, 0, 0, 0, 1);
         mesh.position.set(ipx, ipy, ipz);

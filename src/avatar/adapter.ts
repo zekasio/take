@@ -202,7 +202,7 @@ function accessoriesFrom(list: RobloxAvatarResponse['accessories']): AccessoryCo
     if (!item || typeof item.id !== 'number') continue;
     // Only wearable accessories: skip animations and layered torso items.
     if (!/accessory$|^hat$/i.test(item.type ?? '')) continue;
-    const kind = accessoryKind(item.type ?? '');
+    const kind = accessoryKind(`${item.type ?? ''} ${item.name ?? ''}`);
     const index = out.filter((a) => a.kind === kind).length;
     const layout: Record<AccessoryKind, { size: [number, number, number]; offset: [number, number, number] }> = {
       // The rig fits each image to the head by its opaque area; y stays 0 here.

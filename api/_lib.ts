@@ -84,7 +84,11 @@ export async function robloxFetch(url: string, init: RequestInit = {}, timeoutMs
  */
 export function extractRbxAssetIds(buffer: Buffer): string[] {
   const text = buffer.toString('latin1');
-  const ids = [...text.matchAll(/rbxassetid:\/\/(\d+)/g)].map((m) => m[1]);
+  const ids = [
+    ...text.matchAll(/rbxassetid:\/\/(\d+)/g),
+    ...text.matchAll(/roblox\.com\/asset\/?\?id=(\d+)/g),
+    ...text.matchAll(/assetdelivery\.roblox\.com\/v1\/asset\/?\?id=(\d+)/g),
+  ].map((m) => m[1]);
   return [...new Set(ids)];
 }
 
