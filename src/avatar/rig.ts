@@ -477,12 +477,76 @@ export class AvatarRig {
         material.map = texture;
         material.needsUpdate = true;
         this.textures.push(texture);
+        this.fitAccessory(mesh, texture, accessory);
       },
       undefined,
       () => {
         /* Keep the empty plane when the thumbnail is blocked. */
       },
     );
+  }
+
+  /**
+   * Places the image by its own opaque area, not by a fixed height.
+   * Tall images (a kemono head) are centred on the head. Flat ones (bow, crown)
+   * rest on the head top. This is why hats no longer float above the head.
+   */
+  private fitAccessory(mesh: Mesh, texture: Texture, accessory: AccessoryConfig): void {
+    const image = texture.image as (CanvasImageSource & { width?: number; height?: number }) | undefined;
+    if (!image || !image.width || !image.height) return;
+    const S = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = S;
+    canvas.height = S;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    let data: Uint8ClampedArray;
+    try {
+      ctx.drawImage(image, 0, 0, S, S);
+      data = ctx.getImageData(0, 0, S, S).data;
+    } catch {
+      return; // tainted canvas: keep the default placement.
+    }
+
+    let minX = S;
+    let minY = S;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        if (data[(y * S + x) * 4 + 3] > 24) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) return;
+
+    const x0 = minX / S;
+    const x1 = (maxX + 1) / S;
+    const y0 = minY / S;
+    const y1 = (maxY + 1) / S;
+    const planeW = accessory.size[0];
+    const planeH = accessory.size[1];
+    const contentW = (x1 - x0) * planeW;
+    const contentH = (y1 - y0) * planeH;
+    if (contentW <= 0) return;
+
+    const headTop = 0.625;
+    const tall = contentH / contentW > 0.85;
+    const targetW = accessory.kind === 'face' ? 1.15 : 1.7;
+    const scale = targetW / contentW;
+    mesh.scale.set(scale, scale, 1);
+
+    const contentCenter = (0.5 - (y0 + y1) / 2) * planeH * scale;
+    const contentBottom = (0.5 - y1) * planeH * scale;
+    if (tall || accessory.kind === 'face') {
+      mesh.position.y = -contentCenter;
+    } else {
+      mesh.position.y = headTop + 0.05 - contentBottom;
+    }
   }
 
   private anchorFor(accessory: AccessoryConfig): Vector3 {

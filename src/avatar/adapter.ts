@@ -193,14 +193,14 @@ function accessoriesFrom(list: RobloxAvatarResponse['accessories']): AccessoryCo
     const kind = accessoryKind(item.type ?? '');
     const index = out.filter((a) => a.kind === kind).length;
     const layout: Record<AccessoryKind, { size: [number, number, number]; offset: [number, number, number] }> = {
-      // Every hat sits at the head top; later items get a tiny z step so they stack like Roblox.
+      // The rig fits each image to the head by its opaque area; y stays 0 here.
       // z stays in front of the head so the image does not sink into the head box.
-      hat: { size: [2.6, 2.6, 1], offset: [0, 1.35, -0.66 - index * 0.004] },
-      hair: { size: [2.3, 2.1, 1], offset: [0, 0.5, -0.66 - index * 0.004] },
+      hat: { size: [1, 1, 1], offset: [0, 0, -0.66 - index * 0.004] },
+      hair: { size: [1, 1, 1], offset: [0, 0, -0.665 - index * 0.004] },
       // Glasses sit in front of hats, otherwise a kemono head hides them.
-      face: { size: [1.15, 0.9, 1], offset: [0, 0.45, -0.8] },
-      back: { size: [2.2, 2.2, 1], offset: [0, 0.5, 0.7] },
-      shoulder: { size: [1.2, 1.2, 1], offset: [1, 0.6, -0.45] },
+      face: { size: [1, 1, 1], offset: [0, 0, -0.8] },
+      back: { size: [1, 1, 1], offset: [0, 0.5, 0.7] },
+      shoulder: { size: [1, 1, 1], offset: [1, 0.6, -0.45] },
     };
     const { size, offset } = layout[kind];
     out.push({
