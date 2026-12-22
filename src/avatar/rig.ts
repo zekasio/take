@@ -266,7 +266,7 @@ export class AvatarRig {
       geometry.setAttribute('normal', new BufferAttribute(new Float32Array(data.normals), 3));
       geometry.setAttribute('uv', new BufferAttribute(new Float32Array(data.uvs), 2));
       geometry.setIndex(new BufferAttribute(new Uint32Array(data.indices), 1));
-      geometry.scale(headScale, headScale, headScale);
+      geometry.scale(headScale * 0.6, headScale * 0.6, headScale * 0.6);
       mesh.geometry.dispose();
       mesh.geometry = geometry;
     } catch {
