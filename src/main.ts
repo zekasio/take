@@ -32,12 +32,8 @@ function boot(): void {
   const _proximityPrompt = new ProximityPrompt(app);
   void _proximityPrompt;
 
-  // Top bar.
+  // Top bar (Roblox HUD only).
   const topbar = h('header', 'topbar');
-  const brand = h('div', 'brand');
-  brand.append(h('span', 'brand-mark', 'RBX'), h('span', 'brand-name', 'Web Engine'));
-  const mapTitle = h('span', 'map-title', 'Harita yükleniyor...');
-  const peerBadge = h('span', 'peer-badge', 'Tek oyunculu');
   const topActions = h('div', 'top-actions');
 
   let chat: ChatPanel;
@@ -54,7 +50,7 @@ function boot(): void {
       else void document.documentElement.requestFullscreen?.();
     }),
   );
-  topbar.append(brand, mapTitle, peerBadge, topActions);
+  topbar.append(topActions);
   app.appendChild(topbar);
 
   const storedAvatar = loadAvatar();
@@ -80,13 +76,11 @@ function boot(): void {
       },
       onMapLoaded: (map) => {
         const label = `${map.name} • ${map.parts.length} parça`;
-        mapTitle.textContent = label;
         settings?.setMapName(label);
       },
       onChat: (entry) => chat?.add(entry),
       onNetworkChange: () => {
         const n = engine.network;
-        peerBadge.textContent = n.connected ? `${n.peerCount + 1} oyuncu` : 'Tek oyunculu';
         settings?.setNetworkStatus(
           n.connected ? `${n.transport?.label ?? 'Bağlı'} • ${n.peerCount} oyuncu` : 'Bağlı değil.',
         );

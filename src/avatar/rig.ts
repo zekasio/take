@@ -23,7 +23,7 @@ import {
   DoubleSide,
 } from 'three';
 import { parseRbxMesh } from './rbx-mesh';
-import { AvatarAnimator } from './animator';
+import { KeyframePlayer } from './keyframe-player';
 import type { AccessoryConfig, AvatarConfig, BodyPart } from './types';
 import { downscaleTexture } from '../engine/textures';
 
@@ -813,7 +813,7 @@ export class AvatarRig {
     }
   }
 
-  private readonly animator = new AvatarAnimator();
+  private readonly keyframePlayer = new KeyframePlayer();
 
   setJointRotation(joint: string, q: Quaternion): void {
     const setRot = (obj: Object3D | undefined): void => {
@@ -849,9 +849,7 @@ export class AvatarRig {
   }
 
   update(dt: number, speed: number, grounded: boolean, verticalVelocity: number, sitting = false): void {
-    // Keyframe JSON data is currently corrupted (see report), so the procedural
-    // animator is used until the converter is fixed.
-    this.animator.update(this, dt, speed, grounded, verticalVelocity, sitting);
+    void this.keyframePlayer.update(this, dt, speed, grounded, verticalVelocity, sitting);
   }
 
   resetPose(): void {
