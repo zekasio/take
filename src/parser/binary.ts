@@ -1,7 +1,10 @@
-import { decompress as lz4Decompress } from 'lz4js';
+import * as lz4jsMod from 'lz4js';
+const lz4js = lz4jsMod as any;
+const lz4Decompress = lz4js.decompress;
+const lz4DecompressBlock = lz4js.decompressBlock;
 import { decompress as zstdDecompress } from 'fzstd';
 import { Reader } from './reader';
-import { createNode, type CFrameValue, type RbxDocument, type RbxNode } from './model';
+import { createNode, type RbxDocument, type RbxNode } from './model';
 
 /**
  * Roblox binary file format (.rbxl / .rbxm), version 0.
@@ -13,36 +16,6 @@ import { createNode, type CFrameValue, type RbxDocument, type RbxNode } from './
 
 const MAX_CHUNK_SIZE = 512 * 1024 * 1024;
 
-const TYPE = {
-  String: 0x01,
-  Bool: 0x02,
-  Int32: 0x03,
-  Float32: 0x04,
-  Float64: 0x05,
-  UDim: 0x06,
-  UDim2: 0x07,
-  Ray: 0x08,
-  Faces: 0x09,
-  Axes: 0x0a,
-  BrickColor: 0x0b,
-  Color3: 0x0c,
-  Vector2: 0x0d,
-  Vector3: 0x0e,
-  Vector2int16: 0x0f,
-  CFrame: 0x10,
-  Quaternion: 0x11,
-  Enum: 0x12,
-  Ref: 0x13,
-  Vector3int16: 0x14,
-  NumberSequence: 0x15,
-  ColorSequence: 0x16,
-  NumberRange: 0x17,
-  Rect: 0x18,
-  PhysicalProperties: 0x19,
-  Color3uint8: 0x1a,
-  Int64: 0x1b,
-  SharedString: 0x1c,
-} as const;
 
 /** Axis aligned rotation ids, row major matrices. */
 const ROTATION_IDS: Record<number, number[]> = {
@@ -156,9 +129,18 @@ export function decompressChunk(raw: Uint8Array, uncompressedLength: number): Ui
   if (raw.byteLength >= 4) {
     const magic = raw[0]! | (raw[1]! << 8) | (raw[2]! << 16) | (raw[3]! << 24);
     if (magic === 0xfd2fb528) return zstdDecompress(raw);
-    if (magic === 0x184d2204) return lz4Decompress(raw);
   }
-  // Unknown compression. Try LZ4, then ZSTD, then raw.
+  // Roblox uses LZ4 block format (no frame magic). Try block decompression first.
+  try {
+    const dst = new Uint8Array(uncompressedLength);
+    const written = lz4DecompressBlock(raw, dst, 0, raw.byteLength, 0);
+    if (written > 0) {
+      return dst;
+    }
+  } catch {
+    /* fall through */
+  }
+  // Fallback: frame format / zstd / raw.
   try {
     return lz4Decompress(raw);
   } catch {
@@ -170,16 +152,305 @@ export function decompressChunk(raw: Uint8Array, uncompressedLength: number): Ui
   }
 }
 
-interface PropMeta {
-  name: string;
-  type: number;
-}
-
 interface InstanceRecord {
   ref: number;
   className: string;
   props: Record<string, unknown>;
   parent: number;
+}
+
+function quatToMatrix(qx: number, qy: number, qz: number, qw: number): number[] {
+  const x = qx, y = qy, z = qz, w = qw;
+  const xx = x * x, yy = y * y, zz = z * z;
+  const xy = x * y, xz = x * z, yz = y * z;
+  const wx = w * x, wy = w * y, wz = w * z;
+  return [
+    1 - 2 * (yy + zz), 2 * (xy - wz), 2 * (xz + wy),
+    2 * (xy + wz), 1 - 2 * (xx + zz), 2 * (yz - wx),
+    2 * (xz - wy), 2 * (yz + wx), 1 - 2 * (xx + yy),
+  ];
+}
+
+function deinterleaveU32(block: Uint8Array, count: number): number[] {
+  const out = new Array<number>(count);
+  for (let i = 0; i < count; i++) {
+    const b0 = block[i]!;
+    const b1 = block[count + i]!;
+    const b2 = block[2 * count + i]!;
+    const b3 = block[3 * count + i]!;
+    out[i] = ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) >>> 0;
+  }
+  return out;
+}
+
+function zigzagDecode(v: number): number {
+  return (v >>> 1) ^ (-(v & 1));
+}
+
+function readReferents(r: Reader, count: number): number[] {
+  if (count <= 0) return [];
+  const block = r.sub(count * 4);
+  const u = deinterleaveU32(block, count);
+  const decoded = u.map(zigzagDecode);
+  let prev = 0;
+  for (let i = 0; i < count; i++) {
+    decoded[i] = decoded[i]! + prev;
+    prev = decoded[i]!;
+  }
+  return decoded;
+}
+
+function readInterleavedU32(r: Reader, count: number): number[] {
+  if (count <= 0) return [];
+  const block = r.sub(count * 4);
+  return deinterleaveU32(block, count);
+}
+
+function readInterleavedI32(r: Reader, count: number): number[] {
+  if (count <= 0) return [];
+  const block = r.sub(count * 4);
+  const u = deinterleaveU32(block, count);
+  return u.map(zigzagDecode);
+}
+
+function readInterleavedF32(r: Reader, count: number): number[] {
+  if (count <= 0) return [];
+  const block = r.sub(count * 4);
+  const u = deinterleaveU32(block, count);
+  const out = new Array<number>(count);
+  for (let i = 0; i < count; i++) {
+    const raw = u[i]!;
+    const bits = (raw >>> 1) | ((raw & 1) << 31);
+    const buf = new ArrayBuffer(4);
+    new DataView(buf).setUint32(0, bits, false);
+    out[i] = new DataView(buf).getFloat32(0, false);
+  }
+  return out;
+}
+
+function readOrientIdTable(): number[][] {
+  // Collect the 24 predefined orientation matrices from ROTATION_IDS in key order.
+  const keys = Object.keys(ROTATION_IDS).map(Number).sort((a, b) => a - b);
+  return keys.map((k) => ROTATION_IDS[k]!);
+}
+const ORIENT_TABLE = readOrientIdTable();
+
+function readPropArray(r: Reader, type: number, count: number, sharedStrings: string[]): unknown[] {
+  const t = type & 0x7f;
+  const optional = (type & 0x80) !== 0;
+  let presence: boolean[] | null = null;
+  if (optional) {
+    presence = [];
+    for (let i = 0; i < count; i++) presence.push(r.u8() !== 0);
+  }
+  switch (t) {
+    case 0x01: { // String
+      const out: string[] = [];
+      for (let i = 0; i < count; i++) out.push(r.string());
+      return out;
+    }
+    case 0x02: { // Bool
+      const out: boolean[] = [];
+      for (let i = 0; i < count; i++) out.push(r.u8() !== 0);
+      return out;
+    }
+    case 0x03: { // Int32
+      const vals = readInterleavedI32(r, count);
+      return vals;
+    }
+    case 0x04: { // Float32
+      return readInterleavedF32(r, count);
+    }
+    case 0x05: { // Float64
+      const out: number[] = [];
+      for (let i = 0; i < count; i++) out.push(r.f64());
+      return out;
+    }
+    case 0x06: { // UDim
+      const scales = readInterleavedF32(r, count);
+      const offsets = readInterleavedI32(r, count);
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) out.push({ scale: scales[i], offset: offsets[i] });
+      return out;
+    }
+    case 0x07: { // UDim2
+      const xs = readInterleavedF32(r, count);
+      const xo = readInterleavedI32(r, count);
+      const ys = readInterleavedF32(r, count);
+      const yo = readInterleavedI32(r, count);
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) out.push({ x: { scale: xs[i], offset: xo[i] }, y: { scale: ys[i], offset: yo[i] } });
+      return out;
+    }
+    case 0x08: { // Ray
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) {
+        const o = [r.f32(), r.f32(), r.f32()];
+        const d = [r.f32(), r.f32(), r.f32()];
+        out.push({ origin: o, direction: d });
+      }
+      return out;
+    }
+    case 0x09: { // Faces
+      const out: number[] = [];
+      for (let i = 0; i < count; i++) out.push(r.u8());
+      return out;
+    }
+    case 0x0a: { // Axes
+      const out: number[] = [];
+      for (let i = 0; i < count; i++) out.push(r.u8());
+      return out;
+    }
+    case 0x0b: { // BrickColor (stored as interleaved i32 index)
+      const idxs = readInterleavedI32(r, count);
+      return idxs.map((idx) => brickColorToRgb(idx));
+    }
+    case 0x0c: { // Color3
+      const rs = readInterleavedF32(r, count);
+      const gs = readInterleavedF32(r, count);
+      const bs = readInterleavedF32(r, count);
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) out.push([rs[i], gs[i], bs[i]]);
+      return out;
+    }
+    case 0x0d: { // Vector2
+      const xs = readInterleavedF32(r, count);
+      const ys = readInterleavedF32(r, count);
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) out.push([xs[i], ys[i]]);
+      return out;
+    }
+    case 0x0e: { // Vector3
+      const xs = readInterleavedF32(r, count);
+      const ys = readInterleavedF32(r, count);
+      const zs = readInterleavedF32(r, count);
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) out.push([xs[i], ys[i], zs[i]]);
+      return out;
+    }
+    case 0x0f: { // Vector2int16
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) out.push([r.i16(), r.i16()]);
+      return out;
+    }
+    case 0x10: // CFrame
+    case 0x11: { // Quaternion
+      // orientId per instance (sequential byte), then position interleaved floats.
+      const orientIds = new Array<number>(count);
+      const matrices: number[][] = new Array(count);
+      for (let i = 0; i < count; i++) {
+        const oid = r.u8();
+        orientIds[i] = oid;
+        if (oid > 0) {
+          const idx = Math.min(oid - 1, ORIENT_TABLE.length - 1);
+          matrices[i] = [...(ORIENT_TABLE[idx] ?? ROTATION_IDS[0x02]!)];
+        } else if (t === 0x11) {
+          const qx = r.f32(); const qy = r.f32(); const qz = r.f32(); const qw = r.f32();
+          // quaternion to rotation matrix (row-major). Use simple conversion.
+          const m = quatToMatrix(qx, qy, qz, qw);
+          matrices[i] = m;
+        } else {
+          const m: number[] = [];
+          for (let k = 0; k < 9; k++) m.push(r.f32());
+          matrices[i] = m;
+        }
+      }
+      const xs = readInterleavedF32(r, count);
+      const ys = readInterleavedF32(r, count);
+      const zs = readInterleavedF32(r, count);
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) {
+        out.push({ position: [xs[i], ys[i], zs[i]], rotation: matrices[i] });
+      }
+      return out;
+    }
+    case 0x12: { // Enum
+      const vals = readInterleavedU32(r, count);
+      return vals;
+    }
+    case 0x13: { // Ref
+      return readReferents(r, count);
+    }
+    case 0x14: { // Vector3int16
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) out.push([r.i16(), r.i16(), r.i16()]);
+      return out;
+    }
+    case 0x15: { // NumberSequence
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) {
+        const n = r.u32();
+        const pts: unknown[] = [];
+        for (let k = 0; k < n; k++) {
+          pts.push({ time: r.f32(), value: r.f32(), envelope: r.u8() });
+        }
+        out.push(pts);
+      }
+      return out;
+    }
+    case 0x16: { // ColorSequence
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) {
+        const n = r.u32();
+        const pts: unknown[] = [];
+        for (let k = 0; k < n; k++) {
+          pts.push({ time: r.f32(), color: [r.f32(), r.f32(), r.f32()], envelope: r.f32() });
+        }
+        out.push(pts);
+      }
+      return out;
+    }
+    case 0x17: { // NumberRange
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) out.push([r.f32(), r.f32()]);
+      return out;
+    }
+    case 0x18: { // Rect
+      const x0 = readInterleavedF32(r, count);
+      const y0 = readInterleavedF32(r, count);
+      const x1 = readInterleavedF32(r, count);
+      const y1 = readInterleavedF32(r, count);
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) out.push({ min: [x0[i], y0[i]], max: [x1[i], y1[i]] });
+      return out;
+    }
+    case 0x19: { // PhysicalProperties
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) {
+        const custom = r.u8() !== 0;
+        if (custom) {
+          out.push({ custom: true, density: r.f32(), friction: r.f32(), elasticity: r.f32(), frictionWeight: r.f32(), elasticityWeight: r.f32() });
+        } else {
+          out.push({ custom: false, enum: r.u32() });
+        }
+      }
+      return out;
+    }
+    case 0x1a: { // Color3uint8
+      const rs = r.sub(count);
+      const gs = r.sub(count);
+      const bs = r.sub(count);
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) out.push([rs[i]! / 255, gs[i]! / 255, bs[i]! / 255]);
+      return out;
+    }
+    case 0x1b: { // Int64
+      const out: number[] = [];
+      for (let i = 0; i < count; i++) out.push(r.i64());
+      return out;
+    }
+    case 0x1c: { // SharedString
+      const idxs = readInterleavedU32(r, count);
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) {
+        const idx = idxs[i]!;
+        out.push(sharedStrings[idx] ?? '');
+      }
+      return out;
+    }
+    default:
+      throw new Error(`Bilinmeyen özellik tipi 0x${t.toString(16)}`);
+  }
 }
 
 export function parseBinary(buffer: ArrayBuffer | Uint8Array, sourceName = 'map.rbxl'): RbxDocument {
@@ -188,12 +459,28 @@ export function parseBinary(buffer: ArrayBuffer | Uint8Array, sourceName = 'map.
   const r = new Reader(bytes);
 
   r.skip(16); // magic
-  const version = r.u16();
-  const classCount = r.u32();
-  r.u32(); // instance count
-  r.skip(8);
+  // Real Roblox binary files store classCount/instanceCount/reserved without a
+  // version field, while some (test) files include a u16 version. Detect the
+  // first chunk by scanning so both layouts work.
+  let chunkStart = r.pos;
+  while (chunkStart + 16 <= bytes.byteLength) {
+    const name = String.fromCharCode(
+      bytes[chunkStart]!, bytes[chunkStart + 1]!, bytes[chunkStart + 2]!, bytes[chunkStart + 3]!,
+    );
+    if (/^[A-Z]{4}$/.test(name)) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset + chunkStart, bytes.byteLength - chunkStart);
+      const cl = view.getUint32(4, true);
+      const ul = view.getUint32(8, true);
+      const effectiveLen = cl === 0 ? ul : cl;
+      if (effectiveLen > 0 && effectiveLen <= bytes.byteLength && ul > 0 && ul <= bytes.byteLength * 4) {
+        break;
+      }
+    }
+    chunkStart++;
+  }
+  r.pos = chunkStart;
 
-  if (version > 4) warnings.push(`Bilinmeyen dosya sürümü: ${version}. Yine de okunuyor.`);
+  // version field is not present in all layouts; skip the check.
 
   const classes: string[] = [];
   const instances: InstanceRecord[] = [];
@@ -235,14 +522,13 @@ export function parseBinary(buffer: ArrayBuffer | Uint8Array, sourceName = 'map.
         case 'INST': {
           const classIndex = cr.u32();
           const className = cr.string();
-          cr.u8(); // service marker
+          const isService = cr.u8() !== 0;
           const count = cr.u32();
           classes[classIndex] = className;
-          const refs: number[] = [];
+          const refs = readReferents(cr, count);
+          if (isService) cr.skip(count); // service markers
           for (let i = 0; i < count; i++) {
-            const ref = cr.u32();
-            refs.push(ref);
-            registerInstance(ref, className);
+            registerInstance(refs[i]!, className);
           }
           refsByClass[classIndex] = refs;
           break;
@@ -251,57 +537,32 @@ export function parseBinary(buffer: ArrayBuffer | Uint8Array, sourceName = 'map.
           const classIndex = cr.u32();
           const className = classes[classIndex] ?? 'Unknown';
           const refs = refsByClass[classIndex] ?? [];
-          const metas: PropMeta[] = [];
-          for (;;) {
-            const name = cr.string();
-            const type = cr.u8();
-            if (!name || type === 0) break;
-            metas.push({ name, type });
-          }
-          const values: unknown[] = new Array(metas.length);
-          const order: number[] = [];
-          const groups = new Map<number, number[]>();
-          metas.forEach((m, i) => {
-            let g = groups.get(m.type);
-            if (!g) {
-              g = [];
-              groups.set(m.type, g);
-              order.push(m.type);
-            }
-            g.push(i);
-          });
+          const propName = cr.string();
+          const propType = cr.u8();
           try {
-            for (const type of order) {
-              for (const i of groups.get(type)!) {
-                values[i] = readValue(cr, type, sharedStrings);
-              }
-            }
-          } catch (e) {
-            warnings.push(`${className} özellikleri kısmen okundu: ${(e as Error).message}`);
-          }
-          refs.forEach((ref, i) => {
-            const rec = byRef.get(ref);
-            if (!rec) return;
-            metas.forEach((m, idx) => {
-              if (values[idx] !== undefined) rec.props[m.name] = values[idx];
+            const values = readPropArray(cr, propType, refs.length, sharedStrings);
+            refs.forEach((ref, i) => {
+              const rec = byRef.get(ref);
+              if (!rec) return;
+              if (values[i] !== undefined) rec.props[propName] = values[i];
             });
-            if (i === refs.length - 1 && unknownClasses.has(className)) {
-              warnings.push(`${className} sınıfı desteklenmiyor, atlandı.`);
-            }
-          });
+          } catch (e) {
+            warnings.push(`${className}.${propName} özellikleri kısmen okundu: ${(e as Error).message}`);
+          }
           break;
         }
         case 'PRNT': {
           cr.u8(); // version
           const count = cr.u32();
+          const children = readReferents(cr, count);
+          const parentsArr = readReferents(cr, count);
           for (let i = 0; i < count; i++) {
-            const child = cr.u32();
-            const parent = cr.u32();
-            parents.set(child, parent);
+            parents.set(children[i]!, parentsArr[i]!);
           }
           break;
         }
         case 'SSTR': {
+          cr.u32(); // version
           const count = cr.u32();
           for (let i = 0; i < count; i++) {
             cr.skip(16); // md5 hash
@@ -356,7 +617,6 @@ export function parseBinary(buffer: ArrayBuffer | Uint8Array, sourceName = 'map.
   }
   if (instances.length === 0) warnings.push('Dosyada hiç nesne bulunamadı.');
 
-  void classCount;
   return { root, warnings, source: sourceName };
 }
 
@@ -382,114 +642,3 @@ export const SUPPORTED_CLASSES = new Set([
   'BasePart',
 ]);
 
-function readValue(r: Reader, type: number, sharedStrings: string[]): unknown {
-  switch (type) {
-    case TYPE.String:
-      return r.string();
-    case TYPE.Bool:
-      return r.u8() !== 0;
-    case TYPE.Int32:
-      return r.i32();
-    case TYPE.Float32:
-      return r.f32();
-    case TYPE.Float64:
-      return r.f64();
-    case TYPE.UDim:
-      return { scale: r.f32(), offset: r.i32() };
-    case TYPE.UDim2:
-      return {
-        x: { scale: r.f32(), offset: r.i32() },
-        y: { scale: r.f32(), offset: r.i32() },
-      };
-    case TYPE.Ray:
-      return {
-        origin: [r.f32(), r.f32(), r.f32()],
-        direction: [r.f32(), r.f32(), r.f32()],
-      };
-    case TYPE.Faces:
-      return r.u8();
-    case TYPE.Axes:
-      return r.u8();
-    case TYPE.BrickColor:
-      return brickColorToRgb(r.i32());
-    case TYPE.Color3:
-      return [r.f32(), r.f32(), r.f32()];
-    case TYPE.Vector2:
-      return [r.f32(), r.f32()];
-    case TYPE.Vector3:
-      return [r.f32(), r.f32(), r.f32()];
-    case TYPE.Vector2int16:
-      return [r.i16(), r.i16()];
-    case TYPE.Vector3int16:
-      return [r.i16(), r.i16(), r.i16()];
-    case TYPE.CFrame: {
-      const id = r.u8();
-      let rotation: number[];
-      if (id === 0) {
-        rotation = [];
-        for (let i = 0; i < 9; i++) rotation.push(r.f32());
-      } else {
-        rotation = ROTATION_IDS[id] ?? [...ROTATION_IDS[0x02]!];
-      }
-      const position: [number, number, number] = [r.f32(), r.f32(), r.f32()];
-      return { position, rotation } satisfies CFrameValue;
-    }
-    case TYPE.Quaternion:
-      return [r.f32(), r.f32(), r.f32(), r.f32()];
-    case TYPE.Enum:
-      return r.u32();
-    case TYPE.Ref:
-      return r.u32();
-    case TYPE.NumberSequence: {
-      const count = r.u32();
-      const points: Array<{ time: number; value: number; envelope: number }> = [];
-      for (let i = 0; i < count; i++) {
-        points.push({ time: r.f32(), value: r.f32(), envelope: r.u8() });
-      }
-      return points;
-    }
-    case TYPE.ColorSequence: {
-      const count = r.u32();
-      const points: Array<{ time: number; color: [number, number, number]; envelope: number }> = [];
-      for (let i = 0; i < count; i++) {
-        points.push({
-          time: r.f32(),
-          color: [r.f32(), r.f32(), r.f32()],
-          envelope: r.f32(),
-        });
-      }
-      return points;
-    }
-    case TYPE.NumberRange:
-      return [r.f32(), r.f32()];
-    case TYPE.Rect: {
-      const read = (): number => {
-        const kind = r.u8();
-        return kind === 0 ? r.f32() : r.i32();
-      };
-      return { min: [read(), read()], max: [read(), read()] };
-    }
-    case TYPE.PhysicalProperties: {
-      const custom = r.u8();
-      if (custom) {
-        return {
-          custom: true,
-          density: r.f32(),
-          friction: r.f32(),
-          elasticity: r.f32(),
-          frictionWeight: r.f32(),
-          elasticityWeight: r.f32(),
-        };
-      }
-      return { custom: false, enum: r.u32() };
-    }
-    case TYPE.Color3uint8:
-      return [r.u8() / 255, r.u8() / 255, r.u8() / 255];
-    case TYPE.Int64:
-      return r.i64();
-    case TYPE.SharedString:
-      return sharedStrings[r.u32()] ?? '';
-    default:
-      throw new Error(`Bilinmeyen özellik tipi 0x${type.toString(16)}`);
-  }
-}

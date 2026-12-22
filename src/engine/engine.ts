@@ -53,7 +53,7 @@ interface RemoteEntry {
 }
 
 const FIXED_STEP = 1 / 60;
-const DEFAULT_MAP_URL = '/maps/mini.rbxlx';
+const DEFAULT_MAP_URL = '/maps/strip_club.rbxl';
 
 /** Owns the renderer, the world, the local player and the network bridge. */
 export class Engine {

@@ -28,55 +28,105 @@ function chunk(name: string, payload: number[]): number[] {
   ];
 }
 
+function u16(value: number): number[] {
+  return [value & 0xff, (value >>> 8) & 0xff];
+}
+
+function interleaveF32(values: number[]): number[] {
+  const count = values.length;
+  const raws = values.map((v) => {
+    const buf = new ArrayBuffer(4);
+    new DataView(buf).setFloat32(0, v, false);
+    const bits = new DataView(buf).getUint32(0, false);
+    return ((bits & 0x7fffffff) << 1) | (bits >>> 31);
+  });
+  const out = new Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const r = raws[i]!;
+    out[i] = (r >>> 24) & 0xff;
+    out[count + i] = (r >>> 16) & 0xff;
+    out[2 * count + i] = (r >>> 8) & 0xff;
+    out[3 * count + i] = r & 0xff;
+  }
+  return out;
+}
+
+function interleaveI32(values: number[]): number[] {
+  const count = values.length;
+  const zig = values.map((v) => ((v << 1) ^ (v >> 31)) >>> 0);
+  const out = new Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const r = zig[i]!;
+    out[i] = (r >>> 24) & 0xff;
+    out[count + i] = (r >>> 16) & 0xff;
+    out[2 * count + i] = (r >>> 8) & 0xff;
+    out[3 * count + i] = r & 0xff;
+  }
+  return out;
+}
+
+function interleaveU32(values: number[]): number[] {
+  const count = values.length;
+  const out = new Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const r = values[i]! >>> 0;
+    out[i] = (r >>> 24) & 0xff;
+    out[count + i] = (r >>> 16) & 0xff;
+    out[2 * count + i] = (r >>> 8) & 0xff;
+    out[3 * count + i] = r & 0xff;
+  }
+  return out;
+}
+
 function buildBinaryMap(): Uint8Array {
   const header = [
     ...Array.from(new TextEncoder().encode('<roblox!')),
-    0x89, 0xff, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, // 16 byte magic
-    ...u32(0).slice(0, 2), // version u16
-    ...u32(2), // class count
-    ...u32(2), // instance count
+    0x89, 0xff, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00,
+    ...u16(0),
+    ...u32(2),
+    ...u32(2),
     ...u32(0),
     ...u32(0),
   ];
 
-  const instWorkspace = [...u32(0), ...str('Workspace'), 0, ...u32(1), ...u32(2)];
-  const instPart = [...u32(1), ...str('Part'), 0, ...u32(1), ...u32(1)];
+  const instWorkspace = [...u32(0), ...str('Workspace'), 0, ...u32(1), ...interleaveI32([0])];
+  const instPart = [...u32(1), ...str('Part'), 0, ...u32(1), ...interleaveI32([1])];
 
-  const propWorkspace = [...u32(0), ...str('Name'), 0x01, ...u32(0), 0, ...str('Workspace')];
+  const propWorkspace = [...u32(0), ...str('Name'), 0x01, ...str('Workspace')];
 
-  const propPart = [
-    ...u32(1),
-    ...str('Name'), 0x01,
-    ...str('CFrame'), 0x10,
-    ...str('size'), 0x0e,
-    ...str('Color3uint8'), 0x1a,
-    ...str('CanCollide'), 0x02,
-    ...str('Anchored'), 0x02,
-    ...str('Transparency'), 0x04,
-    ...str('Material'), 0x12,
-    ...u32(0),
+  const props: number[][] = [];
+  const addProp = (classIdx: number, name: string, type: number, payload: number[]) => {
+    props.push([...u32(classIdx), ...str(name), type, ...payload]);
+  };
+
+  addProp(1, 'Name', 0x01, [...str('TestPart')]);
+  addProp(1, 'CFrame', 0x10, [
     0,
-    // Values grouped by type: String, CFrame, Vector3, Color3uint8, Bool, Float32, Enum.
-    ...str('TestPart'),
-    0x02, ...f32(10), ...f32(5), ...f32(-3),
-    ...f32(4), ...f32(2), ...f32(6),
-    255, 0, 0,
-    1,
-    1,
-    ...f32(0.25),
-    ...u32(256),
-  ];
+    ...f32(1), ...f32(0), ...f32(0),
+    ...f32(0), ...f32(1), ...f32(0),
+    ...f32(0), ...f32(0), ...f32(1),
+    ...interleaveF32([10]), ...interleaveF32([5]), ...interleaveF32([-3]),
+  ]);
+  addProp(1, 'size', 0x0e, [...interleaveF32([4]), ...interleaveF32([2]), ...interleaveF32([6])]);
+  addProp(1, 'Color3uint8', 0x1a, [255, 0, 0]);
+  addProp(1, 'CanCollide', 0x02, [1]);
+  addProp(1, 'Anchored', 0x02, [1]);
+  addProp(1, 'Transparency', 0x04, [...interleaveF32([0.25])]);
+  addProp(1, 'Material', 0x12, [...interleaveU32([256])]);
 
-  const prnt = [0, ...u32(2), ...u32(1), ...u32(2), ...u32(2), ...u32(0xffffffff)];
+  const ch = interleaveI32([0, 1]);
+  const pa = interleaveI32([-1, 1]);
+  const prnt = [0, ...u32(2), ...ch, ...pa];
 
-  return new Uint8Array([
-    ...header,
+  const chunks = [
     ...chunk('INST', instWorkspace),
     ...chunk('INST', instPart),
     ...chunk('PROP', propWorkspace),
-    ...chunk('PROP', propPart),
+    ...props.map((p) => chunk('PROP', p)).flat(),
     ...chunk('PRNT', prnt),
-  ]);
+  ];
+
+  return new Uint8Array([...header, ...chunks]);
 }
 
 describe('XML .rbxlx parser', () => {
