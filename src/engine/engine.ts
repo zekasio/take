@@ -414,7 +414,6 @@ export class Engine {
       this.respawn();
     }
 
-    this.cameraController.update(dt, this.player.position);
     this.rig.group.position.set(
       this.player.position.x,
       this.player.position.y - this.player.half.y,
@@ -423,6 +422,7 @@ export class Engine {
     this.rig.group.rotation.y = this.player.yaw + Math.PI;
     this.rig.group.visible = !this.cameraController.firstPerson;
     this.rig.update(dt, this.player.speed, this.player.grounded, this.player.velocity.y, this.player.sitting);
+    this.cameraController.update(dt, this.player.position);
 
     this.mapScene?.setViewDistance(this.camera.position, this.quality.settings.viewDistance);
     this.updateRemotes(dt);

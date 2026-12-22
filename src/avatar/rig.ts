@@ -117,13 +117,27 @@ export class AvatarRig {
   private readonly options: RigOptions;
   private label: Sprite | null = null;
   private currentPartKey = '';
+  private pendingLoads = 0;
+  private readyResolve: (() => void) | null = null;
+  readonly ready: Promise<void>;
 
   constructor(config: AvatarConfig, options: RigOptions = {}) {
     this.config = config;
     this.options = options;
     this.group.name = 'avatar';
+    this.ready = new Promise<void>((res) => { this.readyResolve = res; });
+    this.group.visible = false;
     this.build();
     this.apply(config);
+    this.checkReady();
+  }
+
+  private checkReady(): void {
+    if (this.pendingLoads <= 0) {
+      this.group.visible = true;
+      this.readyResolve?.();
+      this.readyResolve = null;
+    }
   }
 
   private robloxScales(): { h: number; w: number; d: number; head: number } {
@@ -252,6 +266,7 @@ export class AvatarRig {
     this.pieceMeshes.set('head', mesh);
     this.pieceBase.set('head', material);
     this.pieceOwner.set('head', 'head');
+    this.pendingLoads++;
     void this.loadHeadMesh(mesh, headScale);
     return mesh;
   }
@@ -266,11 +281,27 @@ export class AvatarRig {
       geometry.setAttribute('normal', new BufferAttribute(new Float32Array(data.normals), 3));
       geometry.setAttribute('uv', new BufferAttribute(new Float32Array(data.uvs), 2));
       geometry.setIndex(new BufferAttribute(new Uint32Array(data.indices), 1));
-      geometry.scale(headScale * 0.6, headScale * 0.6, headScale * 0.6);
+      geometry.computeBoundingBox();
+      const box = geometry.boundingBox;
+      const size = box ? new Vector3().subVectors(box.max, box.min) : new Vector3(1, 1, 1);
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      const target = 1.25 * headScale;
+      const s = target / maxDim;
+      geometry.scale(s, s, s);
+      geometry.computeBoundingBox();
+      const b2 = geometry.boundingBox!;
+      // Center the geometry on its own bounding box.
+      const cx = (b2.min.x + b2.max.x) / 2;
+      const cy = (b2.min.y + b2.max.y) / 2;
+      const cz = (b2.min.z + b2.max.z) / 2;
+      geometry.translate(-cx, -cy, -cz);
       mesh.geometry.dispose();
       mesh.geometry = geometry;
     } catch {
       // Keep the empty geometry if the mesh cannot be loaded.
+    } finally {
+      this.pendingLoads = Math.max(0, this.pendingLoads - 1);
+      this.checkReady();
     }
   }
 
@@ -313,9 +344,9 @@ export class AvatarRig {
       metalness: 0,
       color: 0xffffff,
     });
-    const plane = new Mesh(new PlaneGeometry(1, 1), material);
+    const plane = new Mesh(new PlaneGeometry(1.2, 1.2), material);
     plane.name = 'face';
-    plane.position.set(0, 0.03, -1.05);
+    plane.position.set(0, 0, -0.635);
     plane.rotation.y = Math.PI;
     head.add(plane);
 
@@ -494,11 +525,19 @@ export class AvatarRig {
       const anchor = this.anchorFor(accessory);
       const holder = new Group();
       holder.name = `accessory-${accessory.id}`;
+      // Parent hats/hair/face to the head and the rest to the torso so they
+      // follow the joint rotation instead of floating at the group origin.
+      const parentPart =
+        accessory.kind === 'hair' || accessory.kind === 'hat' || accessory.kind === 'face'
+          ? this.parts.get('head')
+          : this.parts.get('torso');
+      const parent = parentPart ?? this.group;
+      const partPos = parentPart ? parentPart.position : new Vector3(0, 0, 0);
+      const localAnchor = anchor.clone().sub(partPos);
       if (accessory.meshId) {
-        // The mesh carries its own Handle CFrame; do not add the billboard offset.
-        holder.position.copy(anchor);
+        holder.position.copy(localAnchor);
       } else {
-        holder.position.copy(anchor);
+        holder.position.copy(localAnchor);
         holder.position.add(new Vector3(...accessory.offset));
         holder.rotation.copy(
           new Euler(
@@ -510,8 +549,10 @@ export class AvatarRig {
       }
 
       if (accessory.meshId) {
+        this.pendingLoads++;
         void this.loadRbxAccessory(accessory, holder);
       } else if (accessory.imageUrl) {
+        this.pendingLoads++;
         this.addPlaneAccessory(accessory, holder);
       } else if (accessory.modelUrl) {
         holder.scale.set(...accessory.size);
@@ -535,7 +576,7 @@ export class AvatarRig {
         mesh.scale.set(...accessory.size);
         holder.add(mesh);
       }
-      this.accessoryGroup.add(holder);
+      parent.add(holder);
     }
   }
 
@@ -605,7 +646,13 @@ export class AvatarRig {
         );
       }
     } catch {
-      if (accessory.imageUrl) this.addPlaneAccessory(accessory, holder);
+      if (accessory.imageUrl) {
+        this.pendingLoads++;
+        this.addPlaneAccessory(accessory, holder);
+      }
+    } finally {
+      this.pendingLoads = Math.max(0, this.pendingLoads - 1);
+      this.checkReady();
     }
   }
 
@@ -634,12 +681,20 @@ export class AvatarRig {
         material.needsUpdate = true;
         this.textures.push(texture);
         this.fitAccessory(mesh, texture, accessory);
+        this.pendingLoads = Math.max(0, this.pendingLoads - 1);
+        this.checkReady();
       },
       undefined,
       () => {
-        /* Keep the empty plane when the thumbnail is blocked. */
+        this.pendingLoads = Math.max(0, this.pendingLoads - 1);
+        this.checkReady();
       },
     );
+    // If no imageUrl, resolve immediately.
+    if (!accessory.imageUrl) {
+      this.pendingLoads = Math.max(0, this.pendingLoads - 1);
+      this.checkReady();
+    }
   }
 
   /**

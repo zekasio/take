@@ -658,10 +658,11 @@ body.is-touch .mobile-controls {
 }
 
 body.is-touch .chat {
-  bottom: 172px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(420px, 62vw);
+  top: 52px;
+  bottom: auto;
+  left: 14px;
+  transform: none;
+  width: min(320px, 62vw);
 }
 
 body.is-touch .chat-log {
