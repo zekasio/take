@@ -60,6 +60,15 @@ async function followAssetXml(body: string, currentId: string): Promise<string |
 }
 
 /** Face assets are 3D meshes on asset delivery; the 2D texture comes from thumbnails. */
+/** Asset delivery is slow now and then; one retry keeps a timeout from breaking a fetch. */
+async function fetchAsset(url: string, init: RequestInit, timeoutMs = 12000): Promise<Response> {
+  try {
+    return await robloxFetch(url, init, timeoutMs);
+  } catch {
+    return robloxFetch(url, init, timeoutMs + 6000);
+  }
+}
+
 async function resolveThumbnail(id: string): Promise<string | null> {
   for (const query of ['&isCircular=false', '']) {
     const res = await robloxFetch(
@@ -95,7 +104,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         sendError(res, 404, `No thumbnail for asset ${id}.`);
         return;
       }
-      const response = await robloxFetch(thumbUrl, { headers: { Accept: 'image/*' } }, 12000);
+      const response = await fetchAsset(thumbUrl, { headers: { Accept: 'image/*' } }, 12000);
       if (!response.ok) {
         sendError(res, 502, `Thumbnail ${id} not available (${response.status}).`);
         return;
@@ -118,7 +127,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     let url = assetUrl(id, version);
 
     for (let hop = 0; hop < MAX_HOPS; hop++) {
-      const response = await robloxFetch(url, { headers: { Accept: '*/*' } }, 12000);
+      const response = await fetchAsset(url, { headers: { Accept: '*/*' } }, 12000);
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
           sendError(res, 403, `Roblox asset ${id} requires a Roblox session. Set ROBLOX_COOKIE on the server.`);

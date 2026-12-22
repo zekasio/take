@@ -176,22 +176,24 @@ function accessoryKind(type: string): AccessoryKind {
   if (lower.includes('face')) return 'face';
   if (lower.includes('hair')) return 'hair';
   if (lower.includes('back') || lower.includes('wing') || lower.includes('tail')) return 'back';
-  if (lower.includes('shoulder')) return 'shoulder';
+  if (lower.includes('shoulder') || lower.includes('neck')) return 'shoulder';
   return 'hat';
 }
 
 /** Roblox meshes cannot be loaded here, so each item uses its transparent thumbnail as a billboard. */
 function accessoriesFrom(list: RobloxAvatarResponse['accessories']): AccessoryConfig[] {
   if (!Array.isArray(list)) return [];
-  let hatCount = 0;
   const out: AccessoryConfig[] = [];
-  for (const item of list.slice(0, 8)) {
+  for (const item of list.slice(0, 12)) {
     if (!item || typeof item.id !== 'number') continue;
+    // Only wearable accessories: skip animations and layered torso items.
+    if (!/accessory$|^hat$/i.test(item.type ?? '')) continue;
     const kind = accessoryKind(item.type ?? '');
-    const index = kind === 'hat' ? hatCount++ : 0;
+    const index = out.filter((a) => a.kind === kind).length;
     const layout: Record<AccessoryKind, { size: [number, number, number]; offset: [number, number, number] }> = {
-      hat: { size: [1.7, 1.7, 1], offset: [0, 0.8 + index * 0.4, 0.02] },
-      hair: { size: [1.8, 1.4, 1], offset: [0, 0.5, 0.05] },
+      // Every hat sits at the head top; later items get a tiny z step so they stack like Roblox.
+      hat: { size: [1.7, 1.7, 1], offset: [0, 0.8, 0.02 + index * 0.004] },
+      hair: { size: [1.8, 1.4, 1], offset: [0, 0.5, 0.05 + index * 0.004] },
       face: { size: [1.2, 0.6, 1], offset: [0, 0.05, -0.16] },
       back: { size: [1.9, 1.9, 1], offset: [0, 0.4, 0.66] },
       shoulder: { size: [1, 1, 1], offset: [1.1, 0.7, 0] },
