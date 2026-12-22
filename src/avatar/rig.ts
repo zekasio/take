@@ -22,6 +22,7 @@ import {
   DoubleSide,
 } from 'three';
 import { parseRbxMesh } from './rbx-mesh';
+import { AvatarAnimator } from './animator';
 import type { AccessoryConfig, AvatarConfig, BodyPart } from './types';
 import { downscaleTexture } from '../engine/textures';
 
@@ -70,13 +71,6 @@ const LEFT_LIMB_FACES: Region[] = [
   [308, 355, 64, 128], // -Z
 ];
 
-/** R15 proportions (studs). Every limb is three pieces so the body looks less blocky. */
-const R15 = {
-  head: { size: [1.25, 1.25, 1.25], center: [0, 4.9, 0] },
-  upperTorso: { size: [2, 1.1, 1], center: [0, 3.7, 0] },
-  lowerTorso: { size: [2, 0.8, 1], center: [0, 2.75, 0] },
-};
-
 function splitFaces(faces: Region[], from: number, to: number): Region[] {
   return faces.map(([x, y, w, h]) => {
     const oy = Math.round(y + h * from);
@@ -110,8 +104,8 @@ export interface RigOptions {
 export class AvatarRig {
   readonly group = new Group();
   config: AvatarConfig;
-  private readonly parts = new Map<BodyPart, Mesh>();
-  private readonly pivots = new Map<BodyPart, Object3D>();
+  readonly parts = new Map<BodyPart, Mesh>();
+  readonly pivots = new Map<BodyPart, Object3D>();
   private readonly pieceMeshes = new Map<string, Mesh>();
   private readonly pieceBase = new Map<string, MeshStandardMaterial>();
   private readonly pieceOwner = new Map<string, BodyPart>();
@@ -120,8 +114,6 @@ export class AvatarRig {
   private readonly textures: Texture[] = [];
   private readonly options: RigOptions;
   private label: Sprite | null = null;
-  private phase = 0;
-  private idleTime = 0;
   private currentPartKey = '';
 
   constructor(config: AvatarConfig, options: RigOptions = {}) {
@@ -132,7 +124,18 @@ export class AvatarRig {
     this.apply(config);
   }
 
+  private robloxScales(): { h: number; w: number; d: number; head: number } {
+    const s = this.config.scales;
+    return {
+      h: s?.height ?? 1,
+      w: s?.width ?? 1,
+      d: s?.depth ?? 1,
+      head: s?.head ?? 1,
+    };
+  }
+
   private build(): void {
+    const sc = this.robloxScales();
     const make = (
       name: string,
       owner: BodyPart,
@@ -140,7 +143,7 @@ export class AvatarRig {
       position: [number, number, number],
       parent: Object3D = this.group,
     ): Mesh => {
-      const material = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0 });
+      const material = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.7, metalness: 0.05 });
       const mesh = new Mesh(new BoxGeometry(size[0], size[1], size[2]), material);
       mesh.position.set(position[0], position[1], position[2]);
       mesh.castShadow = !!this.options.castShadow;
@@ -161,40 +164,40 @@ export class AvatarRig {
     };
 
     if (this.config.rig === 'R15') {
-      const head = make('head', 'head', R15.head.size as [number, number, number], R15.head.center as [number, number, number]);
+      const head = make('head', 'head', [1.25 * sc.head, 1.25 * sc.head, 1.25 * sc.head], [0, 4.9 * sc.h, 0]);
       this.parts.set('head', head);
-      make('upperTorso', 'torso', R15.upperTorso.size as [number, number, number], R15.upperTorso.center as [number, number, number]);
-      make('lowerTorso', 'torso', R15.lowerTorso.size as [number, number, number], R15.lowerTorso.center as [number, number, number]);
+      make('upperTorso', 'torso', [2 * sc.w, 1.1 * sc.h, 1 * sc.d], [0, 3.7 * sc.h, 0]);
+      make('lowerTorso', 'torso', [2 * sc.w, 0.8 * sc.h, 1 * sc.d], [0, 2.75 * sc.h, 0]);
 
       for (const side of [-1, 1] as const) {
         const armPart: BodyPart = side === 1 ? 'leftArm' : 'rightArm';
-        const armPivot = makePivot(armPart, [side * 1.45, 4.15, 0]);
+        const armPivot = makePivot(armPart, [side * 1.45 * sc.w, 4.15 * sc.h, 0]);
         const arm = `${side === 1 ? 'left' : 'right'}`;
-        make(`${arm}UpperArm`, armPart, [0.9, 1, 0.9], [0, -0.5, 0], armPivot);
-        make(`${arm}LowerArm`, armPart, [0.9, 0.9, 0.9], [0, -1.45, 0], armPivot);
-        make(`${arm}Hand`, armPart, [0.9, 0.3, 0.9], [0, -2.05, 0], armPivot);
+        make(`${arm}UpperArm`, armPart, [0.9 * sc.w, 1 * sc.h, 0.9 * sc.d], [0, -0.5 * sc.h, 0], armPivot);
+        make(`${arm}LowerArm`, armPart, [0.9 * sc.w, 0.9 * sc.h, 0.9 * sc.d], [0, -1.45 * sc.h, 0], armPivot);
+        make(`${arm}Hand`, armPart, [0.9 * sc.w, 0.3 * sc.h, 0.9 * sc.d], [0, -2.05 * sc.h, 0], armPivot);
 
         const legPart: BodyPart = side === 1 ? 'leftLeg' : 'rightLeg';
-        const legPivot = makePivot(legPart, [side * 0.5, 2.45, 0]);
+        const legPivot = makePivot(legPart, [side * 0.5 * sc.w, 2.45 * sc.h, 0]);
         const leg = `${side === 1 ? 'left' : 'right'}`;
-        make(`${leg}UpperLeg`, legPart, [1, 1.1, 1], [0, -0.55, 0], legPivot);
-        make(`${leg}LowerLeg`, legPart, [1, 1, 1], [0, -1.6, 0], legPivot);
-        make(`${leg}Foot`, legPart, [1, 0.35, 1], [0, -2.275, 0], legPivot);
+        make(`${leg}UpperLeg`, legPart, [1 * sc.w, 1.1 * sc.h, 1 * sc.d], [0, -0.55 * sc.h, 0], legPivot);
+        make(`${leg}LowerLeg`, legPart, [1 * sc.w, 1 * sc.h, 1 * sc.d], [0, -1.6 * sc.h, 0], legPivot);
+        make(`${leg}Foot`, legPart, [1 * sc.w, 0.35 * sc.h, 1 * sc.d], [0, -2.275 * sc.h, 0], legPivot);
       }
     } else {
-      const head = make('head', 'head', [R6.head.size.x, R6.head.size.y, R6.head.size.z], [R6.head.center.x, R6.head.center.y, R6.head.center.z]);
+      const head = make('head', 'head', [1.25 * sc.head, 1.25 * sc.head, 1.25 * sc.head], [0, 4.625 * sc.h, 0]);
       this.parts.set('head', head);
-      const torso = make('torso', 'torso', [R6.torso.size.x, R6.torso.size.y, R6.torso.size.z], [R6.torso.center.x, R6.torso.center.y, R6.torso.center.z]);
+      const torso = make('torso', 'torso', [2 * sc.w, 2 * sc.h, 1 * sc.d], [0, 3 * sc.h, 0]);
       this.parts.set('torso', torso);
 
       for (const part of ['leftArm', 'rightArm', 'leftLeg', 'rightLeg'] as const) {
         const data = R6[part];
-        const pivot = makePivot(part, [data.pivot.x, data.pivot.y, data.pivot.z]);
+        const pivot = makePivot(part, [data.pivot.x * sc.w, data.pivot.y * sc.h, data.pivot.z]);
         const mesh = make(
           part,
           part,
-          [data.size.x, data.size.y, data.size.z],
-          [0, -data.size.y / 2, 0],
+          [data.size.x * sc.w, data.size.y * sc.h, data.size.z * sc.d],
+          [0, -data.size.y * sc.h / 2, 0],
           pivot,
         );
         this.parts.set(part, mesh);
@@ -419,7 +422,7 @@ export class AvatarRig {
       const faceTexture = new CanvasTexture(canvas);
       faceTexture.colorSpace = 'srgb';
       faceTexture.needsUpdate = true;
-      materials.push(new MeshStandardMaterial({ map: faceTexture, roughness: 0.62, metalness: 0 }));
+      materials.push(new MeshStandardMaterial({ map: faceTexture, roughness: 0.68, metalness: 0.05 }));
     }
     this.disposeClothing(piece);
     this.clothingMaterials.set(piece, materials);
@@ -524,7 +527,7 @@ export class AvatarRig {
       } else {
         colorHex = accessory.color;
       }
-      const material = new MeshStandardMaterial({ side: DoubleSide, roughness: 0.62, metalness: 0, color: new Color(colorHex) });
+      const material = new MeshStandardMaterial({ side: DoubleSide, roughness: 0.68, metalness: 0.05, color: new Color(colorHex) });
       const mesh = new Mesh(geometry, material);
       if (accessory.meshScale && accessory.meshScale.length >= 3) {
         mesh.scale.set(accessory.meshScale[0], accessory.meshScale[1], accessory.meshScale[2]);
@@ -666,17 +669,18 @@ export class AvatarRig {
   }
 
   private anchorFor(accessory: AccessoryConfig): Vector3 {
-    const headY = this.config.rig === 'R15' ? 4.9 : 4.625;
+    const sc = this.robloxScales();
+    const headY = (this.config.rig === 'R15' ? 4.9 : 4.625) * sc.h;
     switch (accessory.kind) {
       case 'hair':
       case 'hat':
         return new Vector3(0, headY, 0);
       case 'face':
-        return new Vector3(0, headY, -0.62);
+        return new Vector3(0, headY, -0.62 * sc.d);
       case 'shoulder':
-        return new Vector3(0, 3.4, 0);
+        return new Vector3(0, 3.4 * sc.h, 0);
       default:
-        return new Vector3(0, 3, 0);
+        return new Vector3(0, 3 * sc.h, 0);
     }
   }
 
@@ -701,62 +705,13 @@ export class AvatarRig {
     }
   }
 
-  update(dt: number, speed: number, grounded: boolean, verticalVelocity: number): void {
-    if (!this.config.animations || this.options.animations === false) {
-      this.resetPose();
-      return;
-    }
-    const leftArm = this.pivots.get('leftArm');
-    const rightArm = this.pivots.get('rightArm');
-    const leftLeg = this.pivots.get('leftLeg');
-    const rightLeg = this.pivots.get('rightLeg');
-    if (!leftArm || !rightArm || !leftLeg || !rightLeg) return;
+  private readonly animator = new AvatarAnimator();
 
-    this.idleTime += dt;
-    const moving = grounded && speed > 0.5;
-    if (moving) {
-      this.phase += dt * (3.2 + speed * 0.55);
-    } else if (!grounded) {
-      this.phase += dt * 2;
-    }
-
-    if (!grounded) {
-      const up = verticalVelocity > 1;
-      leftArm.rotation.x = up ? -2.2 : -1.5;
-      rightArm.rotation.x = up ? -2.2 : -1.5;
-      leftArm.rotation.z = 0.15;
-      rightArm.rotation.z = -0.15;
-      leftLeg.rotation.x = 0.25;
-      rightLeg.rotation.x = -0.15;
-      leftArm.rotation.y = 0;
-      rightArm.rotation.y = 0;
-      return;
-    }
-
-    if (moving) {
-      const amp = Math.min(0.85, 0.32 + speed / 34);
-      const swing = Math.sin(this.phase) * amp;
-      leftLeg.rotation.x = swing;
-      rightLeg.rotation.x = -swing;
-      leftArm.rotation.x = -swing * 0.9;
-      rightArm.rotation.x = swing * 0.9;
-      leftArm.rotation.z = 0.06;
-      rightArm.rotation.z = -0.06;
-    } else {
-      const breathe = Math.sin(this.idleTime * 1.8) * 0.04;
-      leftLeg.rotation.x = 0;
-      rightLeg.rotation.x = 0;
-      leftArm.rotation.x = breathe;
-      rightArm.rotation.x = -breathe;
-      leftArm.rotation.z = 0.03;
-      rightArm.rotation.z = -0.03;
-    }
-    leftArm.rotation.y = 0;
-    rightArm.rotation.y = 0;
-    this.parts.get('head')?.rotation.set(0, Math.sin(this.idleTime * 0.4) * 0.06, 0);
+  update(dt: number, speed: number, grounded: boolean, verticalVelocity: number, sitting = false): void {
+    this.animator.update(this, dt, speed, grounded, verticalVelocity, sitting);
   }
 
-  private resetPose(): void {
+  resetPose(): void {
     for (const pivot of this.pivots.values()) pivot.rotation.set(0, 0, 0);
     this.parts.get('head')?.rotation.set(0, 0, 0);
   }

@@ -51,6 +51,7 @@ export interface RobloxAvatarResponse {
   attachmentCFrame?: number[] | null;
   }>;
   avatarType?: string | null;
+  scales?: Record<string, number> | null;
   hasSession?: boolean;
   warning?: string | null;
 }
@@ -100,6 +101,28 @@ export class RobloxAvatarAdapter implements AvatarAdapter {
     // Keep the proxy reason so the UI can tell the user what actually failed.
     if (proxyError) throw proxyError;
     return null;
+  }
+
+  async fetchById(userId: number): Promise<AvatarConfig | null> {
+    if (!this.useProxy) return null;
+    try {
+      const res = await this.withTimeout(
+        this.fetchImpl(`${ROBLOX_AVATAR_PROXY}?userId=${userId}`, {
+          mode: 'cors',
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }),
+      );
+      if (res.status === 404) throw new Error('Roblox kullanıcısı bulunamadı.');
+      if (!res.ok) throw new Error(`Proxy ${res.status}`);
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!contentType.includes('application/json')) throw new Error('Proxy JSON değil.');
+      const data = (await res.json()) as RobloxAvatarResponse;
+      if (!data || typeof data.id !== 'number') return null;
+      return configFromResponse(data);
+    } catch {
+      return null;
+    }
   }
 
   private async fromProxy(name: string): Promise<AvatarConfig | null> {
@@ -181,6 +204,16 @@ export function configFromResponse(data: RobloxAvatarResponse): AvatarConfig {
   config.shirtUrl = data.shirtUrl ?? null;
   config.pantsUrl = data.pantsUrl ?? null;
   config.rig = data.avatarType === 'R15' ? 'R15' : 'R6';
+  if (data.scales) {
+    config.scales = {
+      height: data.scales.Height ?? data.scales.height ?? 1,
+      width: data.scales.Width ?? data.scales.width ?? 1,
+      depth: data.scales.Depth ?? data.scales.depth ?? 1,
+      head: data.scales.Head ?? data.scales.head ?? 1,
+      proportion: data.scales.Proportion ?? data.scales.proportion ?? 0,
+      bodyType: data.scales.BodyType ?? data.scales.bodyType ?? 0,
+    };
+  }
   config.accessories = accessoriesFrom(data.accessories);
   return config;
 }

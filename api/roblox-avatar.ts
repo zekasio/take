@@ -292,6 +292,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
           })),
         assets,
         avatarType: avatar.playerAvatarType ?? null,
+        scales: avatar.scales ?? null,
         hasSession: Boolean(robloxCookieValue()),
         warning: avatarWarning,
       },

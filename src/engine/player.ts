@@ -1,7 +1,7 @@
 import { Vector2, Vector3 } from 'three';
 import { collideBox, type PhysicsWorld } from './physics';
 
-export type PlayerAnim = 'idle' | 'walk' | 'run' | 'jump' | 'fall';
+export type PlayerAnim = 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'sit';
 
 /** Roblox style character controller with fixed timestep physics. */
 export class PlayerController {
@@ -11,6 +11,7 @@ export class PlayerController {
   yaw = 0;
   grounded = false;
   anim: PlayerAnim = 'idle';
+  sitting = false;
   speed = 0;
   walkSpeed = 16;
   sprintSpeed = 24;
@@ -36,6 +37,18 @@ export class PlayerController {
     sprinting: boolean,
     shiftLock: boolean,
   ): void {
+    if (this.sitting) {
+      this.velocity.x = 0;
+      this.velocity.z = 0;
+      this.velocity.y = Math.max(-320, this.velocity.y - this.gravity * dt);
+      this.position.y += this.velocity.y * dt;
+      const v = collideBox(world, this.position, this.half, this.velocity, 0.0);
+      this.grounded = v.grounded;
+      if (this.grounded && this.velocity.y < 0) this.velocity.y = 0;
+      this.anim = 'sit';
+      this.speed = 0;
+      return;
+    }
     const forwardX = -Math.sin(cameraYaw);
     const forwardZ = -Math.cos(cameraYaw);
     const rightX = Math.cos(cameraYaw);

@@ -1,6 +1,8 @@
 import {
   Color,
+  DirectionalLight,
   Fog,
+  HemisphereLight,
   PerspectiveCamera,
   Scene,
   Vector2,
@@ -130,6 +132,19 @@ export class Engine {
 
     this.cameraController = new OrbitCamera(this.aspect);
     this.scene.background = new Color(0x9ec9f0);
+    const hemi = new HemisphereLight(0xffffff, 0x444466, 0.9);
+    const dir = new DirectionalLight(0xffffff, 0.7);
+    dir.position.set(5, 10, 7);
+    dir.castShadow = this.quality.settings.shadows;
+    if (dir.castShadow) {
+      dir.shadow.mapSize.set(1024, 1024);
+      dir.shadow.camera.left = -10;
+      dir.shadow.camera.right = 10;
+      dir.shadow.camera.top = 10;
+      dir.shadow.camera.bottom = -10;
+      dir.shadow.bias = -0.0005;
+    }
+    this.scene.add(hemi, dir);
 
     this.input = new InputManager(this.renderer.domElement, {
       onZoom: (delta) => this.cameraController.zoom(delta),
@@ -262,7 +277,10 @@ export class Engine {
 
   setAvatar(config: AvatarConfig): void {
     const next = sanitizeAvatar(config);
-    if (this.rig.config.rig !== next.rig) {
+    const rebuild =
+      this.rig.config.rig !== next.rig ||
+      JSON.stringify(this.rig.config.scales) !== JSON.stringify(next.scales);
+    if (rebuild) {
       // The rig type decides the body pieces, so a switch needs a fresh rig.
       const position = this.rig.group.position.clone();
       const rotation = this.rig.group.rotation.clone();
@@ -345,7 +363,7 @@ export class Engine {
         this.remoteSample.anim === 'walk' ||
         this.remoteSample.anim === 'run';
       const vy = this.remoteSample.anim === 'jump' ? 12 : -12;
-      entry.rig.update(dt, this.remoteSample.speed, grounded, vy);
+      entry.rig.update(dt, this.remoteSample.speed, grounded, vy, false);
     }
   }
 
@@ -373,6 +391,7 @@ export class Engine {
 
     this.input.readMove(this.moveInput);
     const jump = this.input.consumeJump();
+    if (this.input.consumeSit()) this.player.sitting = !this.player.sitting;
     this.accumulator = Math.min(this.accumulator + dt, FIXED_STEP * 6);
     let first = true;
     while (this.accumulator >= FIXED_STEP) {
@@ -402,7 +421,7 @@ export class Engine {
     );
     this.rig.group.rotation.y = this.player.yaw + Math.PI;
     this.rig.group.visible = !this.cameraController.firstPerson;
-    this.rig.update(dt, this.player.speed, this.player.grounded, this.player.velocity.y);
+    this.rig.update(dt, this.player.speed, this.player.grounded, this.player.velocity.y, this.player.sitting);
 
     this.mapScene?.setViewDistance(this.camera.position, this.quality.settings.viewDistance);
     this.updateRemotes(dt);

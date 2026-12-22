@@ -12,6 +12,7 @@ import { h, iconButton, Toaster } from './ui/dom';
 import { DebugHud } from './ui/hud';
 import { SettingsPanel } from './ui/menu';
 import { MobileControls } from './ui/mobile';
+import { ProximityPrompt } from './ui/proximity-prompt';
 
 function readQualityParam(): QualityMode | null {
   const q = new URLSearchParams(window.location.search).get('q');
@@ -28,6 +29,8 @@ function boot(): void {
 
   const toaster = new Toaster(app);
   const hud = new DebugHud(app);
+  const _proximityPrompt = new ProximityPrompt(app);
+  void _proximityPrompt;
 
   // Top bar.
   const topbar = h('header', 'topbar');

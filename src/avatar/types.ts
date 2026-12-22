@@ -33,6 +33,15 @@ export interface AccessoryConfig {
   attachmentCFrame?: number[];
 }
 
+export interface AvatarScales {
+  height: number;
+  width: number;
+  depth: number;
+  head: number;
+  proportion: number;
+  bodyType: number;
+}
+
 export type RigType = 'R6' | 'R15';
 
 export interface AvatarConfig {
@@ -40,6 +49,7 @@ export interface AvatarConfig {
   name: string;
   rig: RigType;
   scale: number;
+  scales?: AvatarScales;
   bodyColors: Record<BodyPart, string>;
   faceUrl: string | null;
   shirtUrl: string | null;
@@ -55,6 +65,7 @@ export const DEFAULT_AVATAR: AvatarConfig = {
   name: 'Player',
   rig: 'R6',
   scale: 1,
+  scales: { height: 1, width: 1, depth: 1, head: 1, proportion: 0, bodyType: 0 },
   bodyColors: {
     head: '#f5cd30',
     torso: '#0d69ac',
@@ -108,6 +119,11 @@ export function cloneAvatar(config: AvatarConfig): AvatarConfig {
   return JSON.parse(JSON.stringify(config)) as AvatarConfig;
 }
 
+function clampScale(value: unknown, fallback: number, min = 0.5, max = 1.5): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
 export function sanitizeAvatar(input: unknown): AvatarConfig {
   const base = cloneAvatar(DEFAULT_AVATAR);
   if (!input || typeof input !== 'object') return base;
@@ -115,6 +131,17 @@ export function sanitizeAvatar(input: unknown): AvatarConfig {
   if (typeof raw.name === 'string') base.name = raw.name.slice(0, 20);
   if (raw.rig === 'R15' || raw.rig === 'R6') base.rig = raw.rig;
   if (typeof raw.scale === 'number') base.scale = Math.min(2, Math.max(0.5, raw.scale));
+  if (raw.scales && typeof raw.scales === 'object') {
+    const s = raw.scales as Partial<AvatarScales>;
+    base.scales = {
+      height: clampScale(s.height, 1),
+      width: clampScale(s.width, 1),
+      depth: clampScale(s.depth, 1),
+      head: clampScale(s.head, 1),
+      proportion: clampScale(s.proportion ?? 0, 0, 0, 1),
+      bodyType: clampScale(s.bodyType ?? 0, 0, 0, 1),
+    };
+  }
   if (raw.bodyColors && typeof raw.bodyColors === 'object') {
     for (const part of BODY_PARTS) {
       const color = (raw.bodyColors as Record<string, unknown>)[part];

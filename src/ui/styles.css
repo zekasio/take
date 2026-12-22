@@ -794,3 +794,135 @@ body.dragging .engine-container::after {
     bottom: 16px;
   }
 }
+
+/* ===== Roblox CoreGui styling ===== */
+:root {
+  --rbx-bg: #191b1d;
+  --rbx-panel: rgba(25, 27, 29, 0.75);
+  --rbx-line: rgba(255, 255, 255, 0.08);
+  --rbx-text: #ffffff;
+  --rbx-muted: #b4b4b4;
+  --rbx-blue: #00a2ff;
+  --rbx-green: #00b06f;
+  --rbx-radius: 8px;
+}
+
+body {
+  font-family: 'Gotham', 'Builder Sans', 'Source Sans Pro', 'Segoe UI', system-ui, sans-serif;
+}
+
+.topbar {
+  height: 44px;
+  background: rgba(25, 27, 29, 0.85);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--rbx-line);
+}
+
+.icon-btn {
+  background: rgba(57, 59, 61, 0.8);
+  border: 1px solid var(--rbx-line);
+  border-radius: 6px;
+  color: #fff;
+  font-size: 12px;
+  padding: 6px 10px;
+}
+
+.icon-btn:hover {
+  background: rgba(80, 83, 86, 0.9);
+}
+
+.chat {
+  background: rgba(25, 27, 29, 0.75);
+  border: 1px solid var(--rbx-line);
+  border-radius: 8px;
+  backdrop-filter: blur(6px);
+}
+
+.chat-header {
+  background: rgba(0, 0, 0, 0.25);
+  color: #fff;
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.chat-input {
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-size: 14px;
+}
+
+/* Player list (leaderboard) */
+.player-list {
+  position: absolute;
+  top: 52px;
+  right: 14px;
+  width: 220px;
+  background: rgba(25, 27, 29, 0.75);
+  border: 1px solid var(--rbx-line);
+  border-radius: 8px;
+  padding: 8px;
+  z-index: 16;
+  color: #fff;
+  font-size: 12px;
+  backdrop-filter: blur(6px);
+}
+
+.player-list h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--rbx-muted);
+  font-weight: 600;
+}
+
+.player-list .pl-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+
+.player-list .pl-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.player-list .pl-score {
+  color: var(--rbx-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Proximity prompt */
+.proximity-prompt {
+  position: absolute;
+  left: 50%;
+  top: 62%;
+  transform: translate(-50%, -50%);
+  background: rgba(25, 27, 29, 0.85);
+  border: 1px solid var(--rbx-line);
+  border-radius: 8px;
+  padding: 8px 14px;
+  color: #fff;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 25;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+.proximity-prompt .pp-key {
+  background: #393b3d;
+  border: 1px solid #555;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.proximity-prompt.hidden {
+  display: none;
+}

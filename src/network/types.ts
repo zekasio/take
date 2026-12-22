@@ -1,6 +1,6 @@
 import type { AvatarConfig } from '../avatar/types';
 
-export type AnimState = 'idle' | 'walk' | 'run' | 'jump' | 'fall';
+export type AnimState = 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'sit';
 
 export interface PeerInfo {
   id: string;

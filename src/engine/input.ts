@@ -14,6 +14,7 @@ export class InputManager {
   readonly touchMove = new Vector2();
   readonly cameraDelta = new Vector2();
   jumpQueued = false;
+  sitQueued = false;
   sprinting = false;
   readonly isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
@@ -46,6 +47,7 @@ export class InputManager {
         e.preventDefault();
       }
       if (code === 'Space' && !this.keys.has('Space')) this.jumpQueued = true;
+      if (code === 'KeyX' && !this.keys.has('KeyX')) this.sitQueued = true;
       if (code === 'ShiftLeft' && !this.sprinting) {
         this.sprinting = true;
         this.options.onSprintChange(true);
@@ -126,6 +128,12 @@ export class InputManager {
   consumeJump(): boolean {
     if (!this.jumpQueued) return false;
     this.jumpQueued = false;
+    return true;
+  }
+
+  consumeSit(): boolean {
+    if (!this.sitQueued) return false;
+    this.sitQueued = false;
     return true;
   }
 
