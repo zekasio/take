@@ -78,7 +78,17 @@ export async function robloxFetch(url: string, init: RequestInit = {}, timeoutMs
   return fetch(url, { ...init, headers, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
 }
 
-/** Classic BrickColor ids used by avatar body colors. */
+/**
+ * Pulls `rbxassetid://...` references out of an accessory model (RBXM).
+ * Roblox stores MeshId before TextureId, so the first id is the mesh.
+ */
+export function extractRbxAssetIds(buffer: Buffer): string[] {
+  const text = buffer.toString('latin1');
+  const ids = [...text.matchAll(/rbxassetid:\/\/(\d+)/g)].map((m) => m[1]);
+  return [...new Set(ids)];
+}
+
+/** Classic BrickColor ids used for avatar body colors. */
 export const BRICK_COLORS: Record<number, string> = {
   1: '#F2F3F3',
   2: '#A1A5A2',

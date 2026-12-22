@@ -37,7 +37,15 @@ export interface RobloxAvatarResponse {
   shirtUrl?: string | null;
   pantsUrl?: string | null;
   faceUrl?: string | null;
-  accessories?: Array<{ id: number; name: string; kind: string; type: string; url: string }>;
+  accessories?: Array<{
+    id: number;
+    name: string;
+    kind: string;
+    type: string;
+    url: string;
+    meshId?: string | null;
+    textureId?: string | null;
+  }>;
   avatarType?: string | null;
   hasSession?: boolean;
   warning?: string | null;
@@ -213,6 +221,8 @@ function accessoriesFrom(list: RobloxAvatarResponse['accessories']): AccessoryCo
       offset,
       rotation: [0, 0, 0],
       imageUrl: `/api/roblox-asset?id=${item.id}&thumb=1`,
+      meshId: item.meshId ?? undefined,
+      textureId: item.textureId ?? undefined,
     });
   }
   return out;

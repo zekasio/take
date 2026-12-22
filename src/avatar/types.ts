@@ -20,6 +20,10 @@ export interface AccessoryConfig {
   modelType?: 'glb' | 'obj';
   /** Optional 2D image (a Roblox thumbnail) drawn as a billboard. */
   imageUrl?: string;
+  /** Roblox mesh asset id of the real 3D item. */
+  meshId?: string;
+  /** Roblox texture asset id that goes on the mesh. */
+  textureId?: string;
 }
 
 export type RigType = 'R6' | 'R15';
@@ -144,6 +148,8 @@ function sanitizeAccessory(input: AccessoryConfig, index: number): AccessoryConf
     modelUrl: typeof input.modelUrl === 'string' ? input.modelUrl : undefined,
     modelType: input.modelType === 'obj' ? 'obj' : input.modelType === 'glb' ? 'glb' : undefined,
     imageUrl: typeof input.imageUrl === 'string' ? input.imageUrl : undefined,
+    meshId: typeof input.meshId === 'string' ? input.meshId : undefined,
+    textureId: typeof input.textureId === 'string' ? input.textureId : undefined,
   };
 }
 

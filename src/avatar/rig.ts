@@ -15,8 +15,12 @@ import {
   TextureLoader,
   Vector3,
   BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
   CylinderGeometry,
+  DoubleSide,
 } from 'three';
+import { parseRbxMesh } from './rbx-mesh';
 import type { AccessoryConfig, AvatarConfig, BodyPart } from './types';
 import { downscaleTexture } from '../engine/textures';
 
@@ -425,7 +429,9 @@ export class AvatarRig {
         ),
       );
 
-      if (accessory.imageUrl) {
+      if (accessory.meshId) {
+        void this.loadRbxAccessory(accessory, holder);
+      } else if (accessory.imageUrl) {
         this.addPlaneAccessory(accessory, holder);
       } else if (accessory.modelUrl) {
         holder.scale.set(...accessory.size);
@@ -453,9 +459,57 @@ export class AvatarRig {
     }
   }
 
+  /** Loads the real Roblox accessory: the mesh plus its texture. */
+  private async loadRbxAccessory(accessory: AccessoryConfig, holder: Group): Promise<void> {
+    try {
+      const res = await fetch(`/api/roblox-asset?id=${accessory.meshId}`);
+      if (!res.ok) throw new Error(`mesh ${res.status}`);
+      const data = parseRbxMesh(await res.arrayBuffer());
+      if (!data) throw new Error('mesh parse');
+
+      const geometry = new BufferGeometry();
+      geometry.setAttribute('position', new BufferAttribute(data.positions, 3));
+      geometry.setAttribute('normal', new BufferAttribute(data.normals, 3));
+      geometry.setAttribute('uv', new BufferAttribute(data.uvs, 2));
+      geometry.setIndex(new BufferAttribute(data.indices, 1));
+      geometry.computeBoundingBox();
+
+      const material = new MeshStandardMaterial({ side: DoubleSide, roughness: 0.62, metalness: 0 });
+      const mesh = new Mesh(geometry, material);
+      const box = geometry.boundingBox;
+      if (box) {
+        const width = box.max.x - box.min.x;
+        const height = box.max.y - box.min.y;
+        const headTop = 0.625;
+        // Tall models (a kemono head) cover the head; flat ones (bow, crown) rest on top.
+        mesh.position.y = height > width * 0.85 ? -(box.min.y + box.max.y) / 2 : headTop - box.min.y;
+      }
+      holder.add(mesh);
+
+      if (accessory.textureId) {
+        new TextureLoader().load(
+          `/api/roblox-asset?id=${accessory.textureId}`,
+          (texture) => {
+            texture.colorSpace = 'srgb';
+            material.map = texture;
+            material.map.needsUpdate = true;
+            material.needsUpdate = true;
+            this.textures.push(texture);
+          },
+          undefined,
+          () => {
+            /* Keep the plain material when the texture is blocked. */
+          },
+        );
+      }
+    } catch {
+      if (accessory.imageUrl) this.addPlaneAccessory(accessory, holder);
+    }
+  }
+
   /**
-   * Roblox accessories come as meshes; their transparent thumbnail is a good stand-in.
-   * The plane is fixed to the body (it does not billboard), so the item turns with the head.
+   * Fallback when the mesh cannot be loaded: the transparent thumbnail is drawn
+   * on a plane fixed to the body, so the item turns with the head.
    */
   private addPlaneAccessory(accessory: AccessoryConfig, holder: Group): void {
     const geometry = new PlaneGeometry(accessory.size[0], accessory.size[1]);

@@ -1,4 +1,5 @@
 import {
+  extractRbxAssetIds,
   handlePreflight,
   queryParam,
   robloxCookieValue,
@@ -82,6 +83,52 @@ function kindOf(type: string): AvatarAssetKind {
   if (lower.includes('hair')) return 'hair';
   if (lower.includes('hat')) return 'hat';
   return 'accessory';
+}
+
+/** Tells a Roblox mesh file apart from a texture inside an accessory bundle. */
+async function assetKind(id: string): Promise<'mesh' | 'image' | 'other'> {
+  try {
+    const res = await robloxFetch(
+      `https://assetdelivery.roblox.com/v1/asset/?id=${id}`,
+      { headers: { Accept: '*/*' } },
+      12000,
+    );
+    if (!res.ok) return 'other';
+    const head = Buffer.from(await res.arrayBuffer());
+    if (head.subarray(0, 8).toString('latin1').startsWith('version ')) return 'mesh';
+    if (head.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) return 'image';
+    if (head[0] === 0xff && head[1] === 0xd8) return 'image';
+    return 'other';
+  } catch {
+    return 'other';
+  }
+}
+
+/**
+ * Reads an accessory model (RBXM) and returns the mesh and texture ids inside it.
+ * Ids are not always in the same order, so each one is checked by its file header.
+ */
+async function accessoryAssets(id: number): Promise<{ meshId: string | null; textureId: string | null }> {
+  try {
+    const res = await robloxFetch(
+      `https://assetdelivery.roblox.com/v1/asset/?id=${id}`,
+      { headers: { Accept: '*/*' } },
+      12000,
+    );
+    if (!res.ok) return { meshId: null, textureId: null };
+    const ids = extractRbxAssetIds(Buffer.from(await res.arrayBuffer())).slice(0, 3);
+    let meshId: string | null = null;
+    let textureId: string | null = null;
+    for (const candidate of ids) {
+      if (meshId && textureId) break;
+      const kind = await assetKind(candidate);
+      if (kind === 'mesh' && !meshId) meshId = candidate;
+      else if (kind === 'image' && !textureId) textureId = candidate;
+    }
+    return { meshId, textureId };
+  } catch {
+    return { meshId: null, textureId: null };
+  }
 }
 
 function normalizeHex(value: unknown): string | null {
@@ -179,6 +226,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         };
       });
 
+    // Wearable items are 3D models; give the client the mesh and texture ids.
+    const wearable = assets.filter((a) => ['hat', 'hair', 'face', 'accessory'].includes(a.kind)).slice(0, 12);
+    const models = await Promise.all(
+      wearable.map(async (asset) => ({ asset, ...(await accessoryAssets(asset.id)) })),
+    );
+    const modelById = new Map(models.map((m) => [m.asset.id, m]));
+
     const pick = (kind: AvatarAssetKind): AvatarAssetInfo | undefined => assets.find((a) => a.kind === kind);
 
     const shirt = pick('shirt');
@@ -200,7 +254,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         shirt: shirt ?? null,
         pants: pants ?? null,
         face: face ?? null,
-        accessories: assets.filter((a) => !['shirt', 'pants', 'face', 'animation', 'tshirt'].includes(a.kind)),
+        accessories: assets
+          .filter((a) => !['shirt', 'pants', 'face', 'animation', 'tshirt'].includes(a.kind))
+          .map((a) => ({
+            ...a,
+            meshId: modelById.get(a.id)?.meshId ?? null,
+            textureId: modelById.get(a.id)?.textureId ?? null,
+          })),
         assets,
         avatarType: avatar.playerAvatarType ?? null,
         hasSession: Boolean(robloxCookieValue()),
