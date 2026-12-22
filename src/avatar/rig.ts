@@ -168,7 +168,8 @@ export class AvatarRig {
     };
 
     if (this.config.rig === 'R15') {
-      const head = make('head', 'head', [1.25 * sc.head, 1.25 * sc.head, 1.25 * sc.head], [0, 4.9 * sc.h, 0], this.group, 'sphere');
+      const head = this.createHeadMesh([0, 4.9 * sc.h, 0], sc.head);
+      this.parts.set('head', head);
       this.parts.set('head', head);
       make('upperTorso', 'torso', [2 * sc.w, 1.1 * sc.h, 1 * sc.d], [0, 3.7 * sc.h, 0]);
       make('lowerTorso', 'torso', [2 * sc.w, 0.8 * sc.h, 1 * sc.d], [0, 2.75 * sc.h, 0]);
@@ -189,7 +190,8 @@ export class AvatarRig {
         make(`${leg}Foot`, legPart, [1 * sc.w, 0.35 * sc.h, 1 * sc.d], [0, -2.275 * sc.h, 0], legPivot);
       }
     } else {
-      const head = make('head', 'head', [1.25 * sc.head, 1.25 * sc.head, 1.25 * sc.head], [0, 4.625 * sc.h, 0], this.group, 'sphere');
+      const head = this.createHeadMesh([0, 4.625 * sc.h, 0], sc.head);
+      this.parts.set('head', head);
       this.parts.set('head', head);
       const torso = make('torso', 'torso', [2 * sc.w, 2 * sc.h, 1 * sc.d], [0, 3 * sc.h, 0]);
       this.parts.set('torso', torso);
@@ -241,6 +243,37 @@ export class AvatarRig {
     this.textures.push(texture);
   }
 
+  private createHeadMesh(position: [number, number, number], headScale: number): Mesh {
+    const material = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.7, metalness: 0.05 });
+    const mesh = new Mesh(new BufferGeometry(), material);
+    mesh.position.set(position[0], position[1], position[2]);
+    mesh.castShadow = !!this.options.castShadow;
+    this.group.add(mesh);
+    this.pieceMeshes.set('head', mesh);
+    this.pieceBase.set('head', material);
+    this.pieceOwner.set('head', 'head');
+    void this.loadHeadMesh(mesh, headScale);
+    return mesh;
+  }
+
+  private async loadHeadMesh(mesh: Mesh, headScale: number): Promise<void> {
+    try {
+      const res = await fetch('/models/head.json');
+      if (!res.ok) throw new Error('head mesh fetch failed');
+      const data = (await res.json()) as { positions: number[]; normals: number[]; uvs: number[]; indices: number[] };
+      const geometry = new BufferGeometry();
+      geometry.setAttribute('position', new BufferAttribute(new Float32Array(data.positions), 3));
+      geometry.setAttribute('normal', new BufferAttribute(new Float32Array(data.normals), 3));
+      geometry.setAttribute('uv', new BufferAttribute(new Float32Array(data.uvs), 2));
+      geometry.setIndex(new BufferAttribute(new Uint32Array(data.indices), 1));
+      geometry.scale(headScale, headScale, headScale);
+      mesh.geometry.dispose();
+      mesh.geometry = geometry;
+    } catch {
+      // Keep the empty geometry if the mesh cannot be loaded.
+    }
+  }
+
   apply(config: AvatarConfig): void {
     this.config = config;
     for (const [piece, owner] of this.pieceOwner) {
@@ -282,7 +315,7 @@ export class AvatarRig {
     });
     const plane = new Mesh(new PlaneGeometry(1, 1), material);
     plane.name = 'face';
-    plane.position.set(0, 0.03, -R6.head.size.z / 2 - 0.006);
+    plane.position.set(0, 0.03, -1.05);
     plane.rotation.y = Math.PI;
     head.add(plane);
 

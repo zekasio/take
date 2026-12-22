@@ -85,7 +85,7 @@ export class PlayerController {
     this.position.y += this.velocity.y * dt;
     const vertical = collideBox(world, this.position, this.half, this.velocity, 0.0);
 
-    this.grounded = vertical.grounded;
+    this.grounded = vertical.grounded || (this.grounded && !vertical.hitCeiling && Math.abs(this.velocity.y) < 2);
     if (this.grounded && this.velocity.y < 0) this.velocity.y = 0;
     if (vertical.hitCeiling && this.velocity.y > 0) this.velocity.y = 0;
 

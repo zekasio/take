@@ -374,7 +374,7 @@ export class Engine {
     const loop = (now: number): void => {
       if (!this.running) return;
       this.rafId = requestAnimationFrame(loop);
-      const dt = Math.min(0.1, Math.max(0.0005, (now - last) / 1000));
+      const dt = Math.min(0.05, Math.max(0.0005, (now - last) / 1000));
       last = now;
       this.tick(dt);
     };
@@ -382,6 +382,7 @@ export class Engine {
   }
 
   private tick(dt: number): void {
+    dt = Math.min(0.05, Math.max(0.0005, dt));
     this.quality.update(dt);
 
     this.input.consumeCameraDelta(this.lookInput);
