@@ -1,4 +1,11 @@
-import { BODY_PARTS, DEFAULT_AVATAR, sanitizeAvatar, type AvatarConfig } from './types';
+import {
+  BODY_PARTS,
+  DEFAULT_AVATAR,
+  sanitizeAvatar,
+  type AccessoryConfig,
+  type AccessoryKind,
+  type AvatarConfig,
+} from './types';
 
 /**
  * Adapter for avatar services (Roblox profile, custom backend, ...).
@@ -160,7 +167,49 @@ export function configFromResponse(data: RobloxAvatarResponse): AvatarConfig {
   config.faceUrl = data.faceUrl ?? null;
   config.shirtUrl = data.shirtUrl ?? null;
   config.pantsUrl = data.pantsUrl ?? null;
+  config.accessories = accessoriesFrom(data.accessories);
   return config;
+}
+
+function accessoryKind(type: string): AccessoryKind {
+  const lower = type.toLowerCase();
+  if (lower.includes('face')) return 'face';
+  if (lower.includes('hair')) return 'hair';
+  if (lower.includes('back') || lower.includes('wing') || lower.includes('tail')) return 'back';
+  if (lower.includes('shoulder')) return 'shoulder';
+  return 'hat';
+}
+
+/** Roblox meshes cannot be loaded here, so each item uses its transparent thumbnail as a billboard. */
+function accessoriesFrom(list: RobloxAvatarResponse['accessories']): AccessoryConfig[] {
+  if (!Array.isArray(list)) return [];
+  let hatCount = 0;
+  const out: AccessoryConfig[] = [];
+  for (const item of list.slice(0, 8)) {
+    if (!item || typeof item.id !== 'number') continue;
+    const kind = accessoryKind(item.type ?? '');
+    const index = kind === 'hat' ? hatCount++ : 0;
+    const layout: Record<AccessoryKind, { size: [number, number, number]; offset: [number, number, number] }> = {
+      hat: { size: [1.7, 1.7, 1], offset: [0, 0.8 + index * 0.4, 0.02] },
+      hair: { size: [1.8, 1.4, 1], offset: [0, 0.5, 0.05] },
+      face: { size: [1.2, 0.6, 1], offset: [0, 0.05, -0.16] },
+      back: { size: [1.9, 1.9, 1], offset: [0, 0.4, 0.66] },
+      shoulder: { size: [1, 1, 1], offset: [1.1, 0.7, 0] },
+    };
+    const { size, offset } = layout[kind];
+    out.push({
+      id: `rbx-${item.id}`,
+      kind,
+      name: item.name.slice(0, 30),
+      shape: 'box',
+      color: '#a3a2a5',
+      size,
+      offset,
+      rotation: [0, 0, 0],
+      imageUrl: `/api/roblox-asset?id=${item.id}&thumb=1`,
+    });
+  }
+  return out;
 }
 
 export interface AvatarFetchResult {

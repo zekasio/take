@@ -7,7 +7,6 @@ import {
   MeshStandardMaterial,
   Object3D,
   PlaneGeometry,
-  RepeatWrapping,
   SphereGeometry,
   Sprite,
   SpriteMaterial,
@@ -30,6 +29,42 @@ const R6 = {
   rightLeg: { size: new Vector3(1, 2, 1), pivot: new Vector3(-0.5, 2, 0) },
 };
 
+/**
+ * Classic clothing template regions (585x559), as [x, y, width, height] in pixels.
+ * BoxGeometry material order is +X, -X, +Y, -Y, +Z, -Z. The avatar faces -Z.
+ * Source: create.roblox.com/docs/avatar/classic-clothing
+ */
+const CLOTH_W = 585;
+const CLOTH_H = 559;
+type Region = [number, number, number, number];
+
+const TORSO_FACES: Region[] = [
+  [165, 74, 64, 128], // +X side
+  [361, 74, 64, 128], // -X side
+  [231, 8, 128, 64], // +Y shoulders
+  [231, 204, 128, 64], // -Y waist
+  [427, 74, 128, 128], // +Z back
+  [231, 74, 128, 128], // -Z front
+];
+
+const RIGHT_LIMB_FACES: Region[] = [
+  [19, 355, 64, 128], // +X
+  [151, 355, 64, 128], // -X
+  [217, 289, 64, 64], // +Y
+  [217, 485, 64, 64], // -Y
+  [85, 355, 64, 128], // +Z
+  [217, 355, 64, 128], // -Z
+];
+
+const LEFT_LIMB_FACES: Region[] = [
+  [506, 355, 64, 128], // +X
+  [374, 355, 64, 128], // -X
+  [308, 289, 64, 64], // +Y
+  [308, 485, 64, 64], // -Y
+  [440, 355, 64, 128], // +Z
+  [308, 355, 64, 128], // -Z
+];
+
 export const RIG_HEIGHT = 5.25;
 export const RIG_HALF_WIDTH = 1.2;
 
@@ -46,6 +81,7 @@ export class AvatarRig {
   private readonly parts = new Map<BodyPart, Mesh>();
   private readonly pivots = new Map<BodyPart, Object3D>();
   private readonly materials = new Map<string, MeshStandardMaterial>();
+  private readonly clothingMaterials = new Map<BodyPart, MeshStandardMaterial[]>();
   private readonly accessoryGroup = new Group();
   private readonly textures: Texture[] = [];
   private readonly options: RigOptions;
@@ -222,36 +258,34 @@ export class AvatarRig {
 
   private setClothing(shirt: string | null, pants: string | null): void {
     const loader = new TextureLoader();
-    const targets: Array<{ parts: BodyPart[]; url: string | null }> = [
-      { parts: ['torso', 'leftArm', 'rightArm'], url: shirt },
-      { parts: ['leftLeg', 'rightLeg'], url: pants },
+    const targets: Array<{ url: string | null; parts: Array<{ part: BodyPart; faces: Region[] }> }> = [
+      {
+        url: shirt,
+        parts: [
+          { part: 'torso', faces: TORSO_FACES },
+          { part: 'leftArm', faces: LEFT_LIMB_FACES },
+          { part: 'rightArm', faces: RIGHT_LIMB_FACES },
+        ],
+      },
+      {
+        url: pants,
+        parts: [
+          { part: 'leftLeg', faces: LEFT_LIMB_FACES },
+          { part: 'rightLeg', faces: RIGHT_LIMB_FACES },
+        ],
+      },
     ];
+
     for (const target of targets) {
-      if (!target.url) {
-        for (const part of target.parts) {
-          const mat = this.materials.get(part);
-          if (mat?.map) {
-            mat.map.dispose();
-            mat.map = null;
-            mat.needsUpdate = true;
-          }
-        }
-        continue;
-      }
+      for (const { part } of target.parts) this.clearClothing(part);
+      if (!target.url) continue;
       loader.load(
         target.url,
         (texture) => {
           const scaled = downscaleTexture(texture, 512);
           scaled.colorSpace = 'srgb';
-          scaled.wrapS = RepeatWrapping;
-          scaled.wrapT = RepeatWrapping;
-          for (const part of target.parts) {
-            const mat = this.materials.get(part);
-            if (!mat) continue;
-            mat.map = scaled;
-            mat.needsUpdate = true;
-          }
           this.textures.push(scaled);
+          for (const { part, faces } of target.parts) this.applyClothing(part, scaled, faces);
         },
         undefined,
         () => {
@@ -259,6 +293,43 @@ export class AvatarRig {
         },
       );
     }
+  }
+
+  /** Crops the template regions onto the six box faces so sleeves and torso get their own part. */
+  private applyClothing(part: BodyPart, texture: Texture, faces: Region[]): void {
+    const mesh = this.parts.get(part);
+    if (!mesh) return;
+    const materials: MeshStandardMaterial[] = [];
+    for (let i = 0; i < 6; i++) {
+      const [x, y, w, h] = faces[i] ?? faces[0];
+      const faceTexture = texture.clone();
+      faceTexture.repeat.set(w / CLOTH_W, h / CLOTH_H);
+      faceTexture.offset.set(x / CLOTH_W, (CLOTH_H - y - h) / CLOTH_H);
+      faceTexture.colorSpace = 'srgb';
+      faceTexture.needsUpdate = true;
+      materials.push(new MeshStandardMaterial({ map: faceTexture, roughness: 0.62, metalness: 0 }));
+    }
+    this.clothingMaterials.get(part)?.forEach((m) => {
+      m.map?.dispose();
+      m.dispose();
+    });
+    this.clothingMaterials.set(part, materials);
+    mesh.material = materials;
+  }
+
+  private clearClothing(part: BodyPart): void {
+    const mesh = this.parts.get(part);
+    const base = this.materials.get(part);
+    if (!mesh || !base) return;
+    const old = this.clothingMaterials.get(part);
+    if (old) {
+      old.forEach((m) => {
+        m.map?.dispose();
+        m.dispose();
+      });
+      this.clothingMaterials.delete(part);
+    }
+    mesh.material = base;
   }
 
   private rebuildAccessories(): void {
@@ -280,7 +351,9 @@ export class AvatarRig {
         ),
       );
 
-      if (accessory.modelUrl) {
+      if (accessory.imageUrl) {
+        this.addSpriteAccessory(accessory, holder);
+      } else if (accessory.modelUrl) {
         holder.scale.set(...accessory.size);
         void this.loadAccommodatingModel(accessory, holder);
       } else {
@@ -304,6 +377,27 @@ export class AvatarRig {
       }
       this.accessoryGroup.add(holder);
     }
+  }
+
+  /** Roblox accessories come as meshes; their transparent thumbnail is a good stand-in. */
+  private addSpriteAccessory(accessory: AccessoryConfig, holder: Group): void {
+    const material = new SpriteMaterial({ transparent: true, depthWrite: false });
+    const sprite = new Sprite(material);
+    sprite.scale.set(accessory.size[0], accessory.size[1], 1);
+    holder.add(sprite);
+    new TextureLoader().load(
+      accessory.imageUrl!,
+      (texture) => {
+        texture.colorSpace = 'srgb';
+        material.map = texture;
+        material.needsUpdate = true;
+        this.textures.push(texture);
+      },
+      undefined,
+      () => {
+        /* Keep the empty sprite when the thumbnail is blocked. */
+      },
+    );
   }
 
   private anchorFor(accessory: AccessoryConfig): Vector3 {

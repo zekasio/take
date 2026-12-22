@@ -18,6 +18,8 @@ export interface AccessoryConfig {
   /** Optional imported model (.glb / .obj) as a data URL or http URL. */
   modelUrl?: string;
   modelType?: 'glb' | 'obj';
+  /** Optional 2D image (a Roblox thumbnail) drawn as a billboard. */
+  imageUrl?: string;
 }
 
 export interface AvatarConfig {
@@ -136,6 +138,7 @@ function sanitizeAccessory(input: AccessoryConfig, index: number): AccessoryConf
     rotation: vec(input.rotation, [0, 0, 0]),
     modelUrl: typeof input.modelUrl === 'string' ? input.modelUrl : undefined,
     modelType: input.modelType === 'obj' ? 'obj' : input.modelType === 'glb' ? 'glb' : undefined,
+    imageUrl: typeof input.imageUrl === 'string' ? input.imageUrl : undefined,
   };
 }
 

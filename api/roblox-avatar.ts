@@ -51,7 +51,7 @@ interface RobloxAvatar {
   playerAvatarType?: string;
 }
 
-export type AvatarAssetKind = 'shirt' | 'pants' | 'face' | 'hat' | 'hair' | 'accessory';
+export type AvatarAssetKind = 'shirt' | 'pants' | 'face' | 'hat' | 'hair' | 'accessory' | 'animation';
 
 export interface AvatarAssetInfo {
   id: number;
@@ -63,6 +63,8 @@ export interface AvatarAssetInfo {
 
 function kindOf(type: string): AvatarAssetKind {
   const lower = type.toLowerCase();
+  // Run, Walk, Idle... are animations, not wearable items.
+  if (lower.endsWith('animation')) return 'animation';
   if (lower.includes('shirt')) return 'shirt';
   if (lower.includes('pants')) return 'pants';
   // Only the classic 2D face is a face. "FaceAccessory" (glasses, masks) is an accessory.
@@ -188,7 +190,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         shirt: shirt ?? null,
         pants: pants ?? null,
         face: face ?? null,
-        accessories: assets.filter((a) => !['shirt', 'pants', 'face'].includes(a.kind)),
+        accessories: assets.filter((a) => !['shirt', 'pants', 'face', 'animation'].includes(a.kind)),
         assets,
         avatarType: avatar.playerAvatarType ?? null,
         hasSession: Boolean(robloxCookieValue()),
