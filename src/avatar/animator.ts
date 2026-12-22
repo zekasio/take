@@ -69,8 +69,6 @@ export class AvatarAnimator {
       rightArm.rotation.x = swing * 0.9;
       leftArm.rotation.z = 0.06;
       rightArm.rotation.z = -0.06;
-      // slight torso bob
-      rig.group.position.y += Math.abs(Math.sin(this.phase * 2)) * 0.02;
     } else {
       this.state = 'idle';
       const breathe = Math.sin(this.idleTime * 1.8) * 0.04;

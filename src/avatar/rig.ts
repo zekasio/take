@@ -24,7 +24,6 @@ import {
 } from 'three';
 import { parseRbxMesh } from './rbx-mesh';
 import { AvatarAnimator } from './animator';
-import { KeyframePlayer } from './keyframe-player';
 import type { AccessoryConfig, AvatarConfig, BodyPart } from './types';
 import { downscaleTexture } from '../engine/textures';
 
@@ -351,6 +350,7 @@ export class AvatarRig {
     head.add(plane);
 
     if (url) {
+      this.pendingLoads++;
       new TextureLoader().load(
         url,
         (texture) => {
@@ -360,9 +360,15 @@ export class AvatarRig {
           material.transparent = true;
           material.needsUpdate = true;
           this.textures.push(scaled);
+          this.pendingLoads = Math.max(0, this.pendingLoads - 1);
+          this.checkReady();
         },
         undefined,
-        () => this.drawDefaultFace(material),
+        () => {
+          this.drawDefaultFace(material);
+          this.pendingLoads = Math.max(0, this.pendingLoads - 1);
+          this.checkReady();
+        },
       );
     } else {
       this.drawDefaultFace(material);
@@ -439,6 +445,7 @@ export class AvatarRig {
     for (const { garment, url } of garments) {
       if (!url) continue;
       const pieces = targets.filter((t) => t.garment === garment);
+      this.pendingLoads++;
       loader.load(
         url,
         (texture) => {
@@ -446,10 +453,14 @@ export class AvatarRig {
           scaled.colorSpace = 'srgb';
           this.textures.push(scaled);
           for (const { piece, faces } of pieces) this.applyClothing(piece, scaled, faces);
+          this.pendingLoads = Math.max(0, this.pendingLoads - 1);
+          this.checkReady();
         },
         undefined,
         () => {
           /* Keep the plain body color when the image is blocked. */
+          this.pendingLoads = Math.max(0, this.pendingLoads - 1);
+          this.checkReady();
         },
       );
     }
@@ -630,6 +641,7 @@ export class AvatarRig {
       holder.add(mesh);
 
       if (accessory.textureId) {
+        this.pendingLoads++;
         new TextureLoader().load(
           `/api/roblox-asset?id=${accessory.textureId}`,
           (texture) => {
@@ -638,10 +650,14 @@ export class AvatarRig {
             material.map.needsUpdate = true;
             material.needsUpdate = true;
             this.textures.push(texture);
+            this.pendingLoads = Math.max(0, this.pendingLoads - 1);
+            this.checkReady();
           },
           undefined,
           () => {
             /* Keep the plain material when the texture is blocked. */
+            this.pendingLoads = Math.max(0, this.pendingLoads - 1);
+            this.checkReady();
           },
         );
       }
@@ -798,8 +814,6 @@ export class AvatarRig {
   }
 
   private readonly animator = new AvatarAnimator();
-  private readonly keyframePlayer = new KeyframePlayer();
-  private useKeyframes = false;
 
   setJointRotation(joint: string, q: Quaternion): void {
     const setRot = (obj: Object3D | undefined): void => {
@@ -835,13 +849,9 @@ export class AvatarRig {
   }
 
   update(dt: number, speed: number, grounded: boolean, verticalVelocity: number, sitting = false): void {
-    if (this.keyframePlayer.isReady()) this.useKeyframes = true;
-    if (this.useKeyframes) {
-      void this.keyframePlayer.update(this, dt, speed, grounded, verticalVelocity, sitting);
-    } else {
-      this.animator.update(this, dt, speed, grounded, verticalVelocity, sitting);
-      void this.keyframePlayer.update(this, dt, speed, grounded, verticalVelocity, sitting);
-    }
+    // Keyframe JSON data is currently corrupted (see report), so the procedural
+    // animator is used until the converter is fixed.
+    this.animator.update(this, dt, speed, grounded, verticalVelocity, sitting);
   }
 
   resetPose(): void {
