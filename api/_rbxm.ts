@@ -7,8 +7,10 @@ async function decompressChunks(buffer: Buffer): Promise<Array<{ name: string; d
     const name = buffer.subarray(o, o + 4).toString('latin1');
     const comp = buffer.readUInt32LE(o + 4);
     const uncomp = buffer.readUInt32LE(o + 8);
-    const data = buffer.subarray(o + 16, o + 16 + comp);
-    o += 16 + comp;
+    // comp === 0 means the chunk is stored raw (size given by uncomp).
+    const stored = comp === 0 ? uncomp : comp;
+    const data = buffer.subarray(o + 16, o + 16 + stored);
+    o += 16 + stored;
     if (name.startsWith('END')) break;
     let decoded: Buffer;
     if (comp === 0) {
