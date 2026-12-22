@@ -12,6 +12,7 @@ import {
 import { AvatarRig } from '../avatar/rig';
 import { sanitizeAvatar, type AvatarConfig } from '../avatar/types';
 import { builtInMap, documentToMap, isXmlMap, parseBinary, parseXmlDocument, type MapData } from '../parser';
+import type { RbxDocument } from '../parser/model';
 import type { ChatEntry } from '../network/network';
 import { NetworkManager as NetworkManagerClass } from '../network/network';
 import type { AnimState, PeerInfo } from '../network/types';
@@ -42,6 +43,7 @@ export interface EngineOptions {
   onStatus?: (text: string) => void;
   onWarnings?: (warnings: string[], mapName: string) => void;
   onMapLoaded?: (map: MapData) => void;
+  onDocument?: (doc: RbxDocument) => void;
   onChat?: (entry: ChatEntry) => void;
   onNetworkChange?: () => void;
   onChatKey?: () => void;
@@ -66,6 +68,7 @@ export class Engine {
   readonly network: NetworkManagerClass;
   mapScene: MapScene | null = null;
   map: MapData = builtInMap();
+  document: RbxDocument | null = null;
   avatarConfig: AvatarConfig;
   playerName: string;
 
@@ -190,8 +193,11 @@ export class Engine {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buffer = await res.arrayBuffer();
       const bytes = new Uint8Array(buffer);
-      map = detectAndParse(bytes, DEFAULT_MAP_URL.split('/').pop() ?? 'map.rbxlx');
+      const parsed = detectAndParse(bytes, DEFAULT_MAP_URL.split('/').pop() ?? 'map.rbxlx');
+      map = parsed.map;
+      this.document = parsed.doc;
       this.setMap(map, bytes);
+      this.hooks.onDocument?.(parsed.doc);
     } catch (e) {
       map = builtInMap();
       this.setMap(map, null);
@@ -239,14 +245,18 @@ export class Engine {
   async loadMapFile(file: File): Promise<void> {
     const buffer = await file.arrayBuffer();
     const bytes = new Uint8Array(buffer);
-    const map = detectAndParse(bytes, file.name);
-    this.setMap(map, bytes);
+    const parsed = detectAndParse(bytes, file.name);
+    this.document = parsed.doc;
+    this.setMap(parsed.map, bytes);
+    this.hooks.onDocument?.(parsed.doc);
   }
 
   private acceptMapTransfer(name: string, bytes: Uint8Array): void {
     try {
-      const map = detectAndParse(bytes, name);
-      this.setMap(map, bytes);
+      const parsed = detectAndParse(bytes, name);
+      this.document = parsed.doc;
+      this.setMap(parsed.map, bytes);
+      this.hooks.onDocument?.(parsed.doc);
       this.hooks.onStatus?.(`${name} haritası oda sahibinden alındı.`);
     } catch (e) {
       this.hooks.onStatus?.(`Aktarılan harita açılamadı: ${(e as Error).message}`);
@@ -494,9 +504,11 @@ const nullPhysics = {
   query: () => [],
 } as unknown as MapScene['physics'];
 
-function detectAndParse(bytes: Uint8Array, name: string): MapData {
+function detectAndParse(bytes: Uint8Array, name: string): { map: MapData; doc: RbxDocument } {
   if (isXmlMap(bytes)) {
-    return documentToMap(parseXmlDocument(new TextDecoder().decode(bytes), name));
+    const doc = parseXmlDocument(new TextDecoder().decode(bytes), name);
+    return { map: documentToMap(doc), doc };
   }
-  return documentToMap(parseBinary(bytes, name));
+  const doc = parseBinary(bytes, name);
+  return { map: documentToMap(doc), doc };
 }

@@ -3,6 +3,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  DoubleSide,
   CylinderGeometry,
   MeshLambertMaterial,
   MeshStandardMaterial,
@@ -63,6 +64,7 @@ export function createMaterial(
     transparent: opacity < 1,
     opacity,
     depthWrite: opacity >= 1,
+    side: DoubleSide,
   };
   if (simple) {
     return new MeshLambertMaterial({

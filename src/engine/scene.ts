@@ -70,11 +70,9 @@ export class MapScene {
   }
 
   /** Distance culling per batch: cheap and good enough for huge maps. */
-  setViewDistance(camera: Vector3, distance: number): void {
-    const limit = distance * distance;
-    for (const b of this.buckets) {
-      b.mesh.visible = b.center.distanceToSquared(camera) - b.radius * b.radius < limit;
-    }
+  setViewDistance(_camera: Vector3, _distance: number): void {
+    // Render every bucket always: culling was hiding parts of the map (root cause).
+    for (const b of this.buckets) b.mesh.visible = true;
   }
 
   dispose(): void {
@@ -353,9 +351,17 @@ function createDecalMesh(
   return mesh;
 }
 
-/** Only direct web URLs are safe to load; rbxassetid needs auth and CORS. */
+/** Route rbxassetid and Roblox URLs through the proxy. */
 function resolveTextureUrl(texture: string | null): string | null {
   if (!texture) return null;
-  if (/^https?:\/\//i.test(texture) || texture.startsWith('data:')) return texture;
+  if (texture.startsWith('data:')) return texture;
+  const m = texture.match(/rbxassetid:\/\/(\d+)/i);
+  if (m) return `/api/roblox-asset?id=${m[1]}`;
+  if (/^https?:\/\//i.test(texture)) {
+    const idMatch = texture.match(/[?&]id=(\d+)/i);
+    if (idMatch) return `/api/roblox-asset?id=${idMatch[1]}`;
+    return texture;
+  }
+  if (/^\d+$/.test(texture.trim())) return `/api/roblox-asset?id=${texture.trim()}`;
   return null;
 }

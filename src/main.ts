@@ -13,6 +13,7 @@ import { DebugHud } from './ui/hud';
 import { SettingsPanel } from './ui/menu';
 import { MobileControls } from './ui/mobile';
 import { ProximityPrompt } from './ui/proximity-prompt';
+import { renderStarterGui } from './ui/startergui';
 
 function readQualityParam(): QualityMode | null {
   const q = new URLSearchParams(window.location.search).get('q');
@@ -41,14 +42,8 @@ function boot(): void {
   let avatarPanel: AvatarPanel;
 
   topActions.append(
-    iconButton('Sohbet', 'Sohbeti aç (Enter)', () => chat.focusInput()),
-    iconButton('Avatar', 'Avatar modlama', () => avatarPanel.toggle()),
-    iconButton('Ayarlar', 'Ayarlar, harita ve oda', () => settings.toggle()),
-    iconButton('HUD', 'Debug HUD (F2)', () => hud.setVisible(!hud.isVisible)),
-    iconButton('⛶', 'Tam ekran', () => {
-      if (document.fullscreenElement) void document.exitFullscreen();
-      else void document.documentElement.requestFullscreen?.();
-    }),
+    iconButton('⚙', 'Ayarlar (ESC)', () => settings.toggle()),
+    iconButton('💬', 'Sohbet', () => chat.focusInput()),
   );
   topbar.append(topActions);
   app.appendChild(topbar);
@@ -77,6 +72,9 @@ function boot(): void {
       onMapLoaded: (map) => {
         const label = `${map.name} • ${map.parts.length} parça`;
         settings?.setMapName(label);
+      },
+      onDocument: (doc) => {
+        renderStarterGui(doc, app);
       },
       onChat: (entry) => chat?.add(entry),
       onNetworkChange: () => {

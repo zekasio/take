@@ -275,8 +275,8 @@ function readPropArray(r: Reader, type: number, count: number, sharedStrings: st
     }
     case 0x07: { // UDim2
       const xs = readInterleavedF32(r, count);
-      const xo = readInterleavedI32(r, count);
       const ys = readInterleavedF32(r, count);
+      const xo = readInterleavedI32(r, count);
       const yo = readInterleavedI32(r, count);
       const out: unknown[] = [];
       for (let i = 0; i < count; i++) out.push({ x: { scale: xs[i], offset: xo[i] }, y: { scale: ys[i], offset: yo[i] } });
