@@ -63,7 +63,18 @@ Mobil: sol tarafta sanal joystick, sağ alanda kamera kaydırma, Zıplama / Shif
 - Yüz, gömlek ve pantolon için URL veya yerel dosya yükleme.
 - Blok tabanlı aksesuarlar (şapka, saç, sırt, omuz, yüz) ve `.glb` / `.obj` model yükleme. Her aksesuar için boyut, konum, dönüş ayarı Roblox weld mantığıyla eklem noktasına uygulanır.
 - Avatar yapılandırmasını JSON olarak indir / yükle, `localStorage`'a kaydet.
-- Kullanıcı adıyla avatar çekme adaptörü (`src/avatar/adapter.ts`) hazırdır. Roblox API tarayıcıda CORS ile engellenirse varsayılan görünüme güvenli geri döner.
+- Kullanıcı adı yazıp **Kullanıcı adından avatar çek** düğmesine bas: vücut renkleri, yüz, gömlek ve pantolon doğrudan R6 karaktere uygulanır.
+
+### Roblox avatar proxy (Vercel)
+
+Tarayıcı Roblox API'sine CORS yüzünden doğrudan erişemez. Bu yüzden iki Vercel fonksiyonu vardır:
+
+- `GET /api/roblox-avatar?username=<ad>` (veya `?userId=<id>`): kullanıcı ID'si, vücut renkleri, kıyafet ve aksesuar listesi JSON olarak döner. Kullanıcı yoksa `404` ve `{ "error": "..." }` döner.
+- `GET /api/roblox-asset?id=<assetId>`: kıyafet, yüz, texture ve mesh dosyasını açık CORS başlıklarıyla proxy'ler.
+
+Oturum gerekli asset'ler için `ROBLOX_COOKIE` ortam değişkenine `.ROBLOSECURITY` cookie değerini gir (Vercel > Settings > Environment Variables). Şifreyle sunucu tarafı giriş yapılamaz: Roblox giriş ucunda captcha ve 2FA ister. Cookie'yi koda veya repoya yazma.
+
+Proxy yoksa (örneğin `vite dev`) adaptör doğrudan Roblox API'sini dener, o da engellenirse varsayılan görünüme güvenli geri döner.
 
 R6 oranları kullanılır. Rig `src/avatar/rig.ts` içinde temiz bir yapıdadır; R15 eklemek için ayrı bir rig sınıfı eklemek yeterlidir. Yürüme, koşma, zıplama, düşme ve idle animasyonları prosedüreldir.
 
