@@ -194,18 +194,24 @@ const MAX_KEYFRAMES = 4000;
 /** Every KeyframeSequence in the document, in tree order. */
 export function extractAnimationSequences(doc: RbxDocument): AnimationData[] {
   const out: AnimationData[] = [];
-  const walk = (node: RbxNode): void => {
+  const walk = (node: RbxNode, parent: RbxNode | null): void => {
     if (out.length >= MAX_SEQUENCES) return;
     if (node.className === 'KeyframeSequence') {
       const animation = sequenceToAnimation(node);
+      // When a KeyframeSequence sits directly in a Folder, keep the folder
+      // name as a prefix so names like "Animations/Bang" do not collide with
+      // "FemaleAnimations/1" or "MaleAnimations/1".
+      if (parent && parent.className === 'Folder' && parent.name) {
+        animation.name = `${parent.name}/${animation.name}`;
+      }
       if (animation.keyframes.length > 0) out.push(animation);
       return;
     }
     if (node.children.length > 0) {
-      for (const child of node.children) walk(child);
+      for (const child of node.children) walk(child, node);
     }
   };
-  walk(doc.root);
+  walk(doc.root, null);
   for (const animation of out) {
     if (animation.keyframes.length > MAX_KEYFRAMES) animation.keyframes.length = MAX_KEYFRAMES;
   }

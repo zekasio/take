@@ -53,7 +53,7 @@ interface RemoteEntry {
 }
 
 const FIXED_STEP = 1 / 60;
-const DEFAULT_MAP_URL = '/maps/strip_club.rbxl';
+const DEFAULT_MAP_URL = '/maps/map2.rbxl';
 
 /** Owns the renderer, the world, the local player and the network bridge. */
 export class Engine {
@@ -332,9 +332,14 @@ export class Engine {
     this.network.setProfile(this.playerName, next);
   }
 
-  /** Plays an emote picked in the StarterGui Animations list. */
-  playAnimation(name: string): void {
-    this.rig.playAnimation(name);
+  /** Plays an emote picked in the StarterGui Animations list. Returns false if unknown. */
+  playAnimation(name: string, rate = 1): boolean {
+    return this.rig.playAnimation(name, rate);
+  }
+
+  /** Stops the current emote. */
+  stopAnimation(): void {
+    this.rig.stopAnimation();
   }
 
   setPlayerName(name: string): void {

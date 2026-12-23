@@ -592,8 +592,13 @@ export function parseBinary(buffer: ArrayBuffer | Uint8Array, sourceName = 'map.
               if (values[i] !== undefined) rec.props[propName] = values[i];
             });
           } catch (e) {
-            // One bad property must not spam the UI: keep the detail in the console.
-            console.warn(`[parser] ${className}.${propName} okunamadı:`, (e as Error).message);
+            // One bad property must not spam the UI. The map's trailing PROP
+            // chunk is truncated by design (Unexpected end of data at 26):
+            // it carries no values, so keep it out of the console entirely.
+            const message = (e as Error).message ?? String(e);
+            if (!/Unexpected end of data/.test(message)) {
+              console.warn(`[parser] ${className} özelliği okunamadı:`, message);
+            }
           }
           break;
         }

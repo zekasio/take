@@ -24,7 +24,7 @@ import {
   DoubleSide,
 } from 'three';
 import { parseRbxMesh } from './rbx-mesh';
-import { KeyframePlayer } from './keyframe-player';
+import { KeyframePlayer, samplePose, duration } from './keyframe-player';
 import type { AnimationData, JointTarget } from '../parser/animation';
 import type { AccessoryConfig, AvatarConfig, BodyPart } from './types';
 import { downscaleTexture } from '../engine/textures';
@@ -1003,49 +1003,52 @@ export class AvatarRig {
     this.resetPose();
   }
 
-  private emote: { name: string; time: number; duration: number } | null = null;
+  private emote: { anim: AnimationData; time: number; rate: number } | null = null;
 
-  /** Plays a named emote from the StarterGui Animations list. */
-  playAnimation(name: string, duration = 6): void {
-    this.emote = { name, time: 0, duration };
+  /** Plays a named emote from the StarterGui Animations list. Returns false if unknown. */
+  playAnimation(name: string, rate = 1): boolean {
+    const anim = this.keyframePlayer.sourceByName(name);
+    if (!anim) return false;
+    this.emote = { anim, time: 0, rate: rate || 1 };
+    return true;
+  }
+
+  /** Stops the current emote and returns to locomotion. */
+  stopAnimation(): void {
+    this.emote = null;
   }
 
   get emoteName(): string | null {
-    return this.emote?.name ?? null;
+    return this.emote?.anim.name ?? null;
   }
 
-  private updateEmote(dt: number): boolean {
+  private updateEmote(dt: number, speed: number, grounded: boolean, sitting: boolean): boolean {
     const emote = this.emote;
     if (!emote) return false;
-    emote.time += dt;
-    if (emote.time > emote.duration) {
+    if (sitting || Math.abs(speed) > 0.8 || !grounded) {
       this.emote = null;
       return false;
     }
-    const t = emote.time;
-    const lower = emote.name.toLowerCase();
-    const fast = lower.includes('dance') || lower.includes('dans') ? 1.7 : 1;
-    const swing = Math.sin(t * 6 * fast);
-    const leftArm = this.pivots.get('leftArm');
-    const rightArm = this.pivots.get('rightArm');
-    const leftLeg = this.pivots.get('leftLeg');
-    const rightLeg = this.pivots.get('rightLeg');
-    if (leftArm && rightArm) {
-      leftArm.rotation.x = -2.0 + swing * 0.45;
-      rightArm.rotation.x = -2.0 - swing * 0.45;
-      leftArm.rotation.z = 0.3 + swing * 0.2;
-      rightArm.rotation.z = -0.3 - swing * 0.2;
+    emote.time += dt * emote.rate;
+    const anim = emote.anim;
+    const total = duration(anim);
+    let u = emote.time;
+    if (anim.loop && total > 0) {
+      u = u % total;
+      if (u < 0) u += total;
+    } else {
+      if (total > 0 && emote.time >= total) {
+        this.emote = null;
+        return false;
+      }
+      u = total > 0 ? Math.min(u, total) : 0;
     }
-    if (leftLeg && rightLeg) {
-      leftLeg.rotation.x = swing * 0.35;
-      rightLeg.rotation.x = -swing * 0.35;
-    }
-    this.parts.get('head')?.rotation.set(0, swing * 0.25, 0);
+    this.applyPose(samplePose(anim, u));
     return true;
   }
 
   update(dt: number, speed: number, grounded: boolean, verticalVelocity: number, sitting = false): void {
-    if (this.updateEmote(dt)) return;
+    if (this.updateEmote(dt, speed, grounded, sitting)) return;
     if (this.options.animations === false || !this.config.animations) {
       this.resetPose();
       return;

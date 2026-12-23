@@ -3,6 +3,8 @@ import type { RbxDocument, RbxNode } from '../parser/model';
 export interface StarterGuiOptions {
   /** Called with the button label when a TextButton/ImageButton is clicked. */
   onButton?: (label: string) => void;
+  /** Filled with node -> rendered element for map GUI binding. */
+  elementMap?: Map<RbxNode, HTMLElement>;
 }
 
 /** Roblox asset ids go through our proxy; a raw URL would fail CORS. */
@@ -194,21 +196,27 @@ export function renderStarterGui(
   options: StarterGuiOptions = {},
 ): void {
   container.querySelectorAll('.startergui-layer').forEach((e) => e.remove());
-  let starterGui: RbxNode | null = null;
-  const walk = (n: RbxNode, cb: (n: RbxNode) => void): void => {
-    cb(n);
-    for (const c of n.children) walk(c, cb);
+  const screenGuis: RbxNode[] = [];
+  const collectScreens = (n: RbxNode): void => {
+    if (n.className === 'StarterGui') {
+      for (const c of n.children) if (c.className === 'ScreenGui') screenGuis.push(c);
+      return;
+    }
+    if (n.className === 'Model' && n.name === 'gui') {
+      for (const c of n.children) if (c.className === 'ScreenGui') screenGuis.push(c);
+      return;
+    }
+    for (const c of n.children) collectScreens(c);
   };
-  walk(doc.root, (n) => {
-    if (!starterGui && n.className === 'StarterGui') starterGui = n;
-  });
-  if (!starterGui) return;
-  const sg0 = starterGui as RbxNode;
+  collectScreens(doc.root);
+  if (screenGuis.length === 0) return;
 
+  const SKIP_SCREENS = new Set(['CollarRequestUI', 'ServerRequestUI']);
   const layers: HTMLElement[] = [];
 
-  for (const sg of sg0.children) {
+  for (const sg of screenGuis) {
     if (sg.className !== 'ScreenGui') continue;
+    if (SKIP_SCREENS.has(sg.name)) continue;
     const layer = document.createElement('div');
     layer.className = 'startergui-layer';
     layer.style.position = 'fixed';
@@ -223,10 +231,18 @@ export function renderStarterGui(
     if ((sg.props as any).Enabled === false) layer.style.display = 'none';
     container.appendChild(layer);
     layers.push(layer);
+    options.elementMap?.set(sg, layer);
 
     const renderNode = (node: RbxNode, parent: HTMLElement): void => {
       if (node.className === 'ScreenGui') {
-        for (const c of node.children) renderNode(c, parent);
+        const wrapper = document.createElement('div');
+        wrapper.className = 'sg-screen';
+        wrapper.style.position = 'absolute';
+        wrapper.style.inset = '0';
+        wrapper.style.pointerEvents = 'none';
+        options.elementMap?.set(node, wrapper);
+        for (const c of node.children) renderNode(c, wrapper);
+        parent.appendChild(wrapper);
         return;
       }
       if (NON_VISUAL.has(node.className)) return;
@@ -321,6 +337,12 @@ export function renderStarterGui(
       } else if (isText) {
         el.textContent = String(props.Text ?? '');
       }
+      if (isText) {
+        const txt = String(props.Text ?? '');
+        if (/discord/i.test(txt)) el.style.display = 'none';
+        if (txt === 'DISC') el.style.display = 'none';
+      }
+      if (node.className === 'ImageButton' && node.name === 'Disc') el.style.display = 'none';
 
       if (isText) {
         el.style.color = rgba(props.TextColor3 ?? [0, 0, 0], 1 - Number(props.TextTransparency ?? 0));
@@ -386,10 +408,18 @@ export function renderStarterGui(
         });
       }
 
+      // Hide Discord/outfit junk after all styling, so display:flex above cannot override it.
+      if (isText) {
+        const txt = String(props.Text ?? '');
+        if (/discord/i.test(txt) || txt === 'DISC') el.style.display = 'none';
+      }
+      if (node.className === 'ImageButton' && node.name === 'Disc') el.style.display = 'none';
+
       applyLayout(el, node);
 
       for (const child of node.children) renderNode(child, el);
 
+      options.elementMap?.set(node, el);
       parent.appendChild(el);
     };
 
@@ -421,6 +451,7 @@ function makeResponsive(layer: HTMLElement): void {
   if (layer.style.display === 'none') return;
   const elements = Array.from(layer.querySelectorAll<HTMLElement>('*'));
   for (const el of elements) {
+    if (el.dataset.sgKeep === '1') continue;
     if (el.dataset.sgTweaked === '1') {
       el.style.marginLeft = '';
       el.style.marginTop = '';
@@ -448,6 +479,7 @@ function makeResponsive(layer: HTMLElement): void {
   }
 
   for (const el of elements) {
+    if (el.dataset.sgKeep === '1') continue;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
     const inLayout = !!el.parentElement?.dataset.layout;

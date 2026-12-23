@@ -13,7 +13,7 @@ export type { AnimationData } from '../parser/animation';
 const ANIM_FILES: Record<string, string> = {
   idle: '/animations/idle.json',
   walk: '/animations/walk.json',
-  run: '/animations/walk.json',
+  run: '/animations/run.json',
   jump: '/animations/jump.json',
   fall: '/animations/fall.json',
   sit: '/animations/sit.json',
@@ -187,6 +187,8 @@ export class KeyframePlayer {
   private currentTime = 0;
   /** Animations that came from the loaded map, by state name. */
   private readonly sources = new Map<string, AnimationData>();
+  /** Every KeyframeSequence from the loaded map, by its (possibly prefixed) name. */
+  private readonly all = new Map<string, AnimationData>();
 
   isReady(): boolean {
     return cache.get(this.currentName) !== null && cache.has(this.currentName);
@@ -195,17 +197,31 @@ export class KeyframePlayer {
   /** Map KeyframeSequences override the bundled files by their name. */
   setSources(list: AnimationData[]): void {
     this.sources.clear();
+    this.all.clear();
     for (const animation of list) {
+      this.all.set(animation.name, animation);
       const state = stateFromName(animation.name);
       if (!state) continue;
-      // Maps often hold a short "Sit" emote that only turns the Head. It must
-      // not replace the real sitting pose that bends the whole body.
+      // Skip short emotes (crawl/save and any sequence with fewer than 4 poses)
+      // so locomotion is not replaced by a tiny pose.
+      if (/crawl|save/i.test(animation.name)) continue;
       const poses = animation.keyframes[0]?.poses.length ?? 0;
-      if (poses < 3) continue;
+      if (poses < 4) continue;
       if (!this.sources.has(state)) this.sources.set(state, animation);
     }
     this.currentName = '';
     this.currentTime = 0;
+  }
+
+  /** Looks up any map animation by name (exact, then case-insensitive). */
+  sourceByName(name: string): AnimationData | null {
+    const direct = this.all.get(name);
+    if (direct) return direct;
+    const lower = name.toLowerCase();
+    for (const [key, value] of this.all) {
+      if (key.toLowerCase() === lower) return value;
+    }
+    return null;
   }
 
   /** Loads every state once so update() never has to wait. */

@@ -10,6 +10,7 @@ import { h, Toaster } from './ui/dom';
 import { SettingsPanel } from './ui/menu';
 import { MobileControls } from './ui/mobile';
 import { renderStarterGui } from './ui/startergui';
+import { bindMapGui } from './ui/mapgui';
 
 function readQualityParam(): QualityMode | null {
   const q = new URLSearchParams(window.location.search).get('q');
@@ -85,9 +86,12 @@ function boot(): void {
       },
       onDocument: (doc) => {
         // The map ships its own UI. Render it as it is.
+        const elementMap = new Map();
         renderStarterGui(doc, app, {
+          elementMap,
           onButton: (label) => engine.playAnimation(label),
         });
+        bindMapGui(doc, elementMap, engine);
       },
       onChat: (entry) => chat?.add(entry),
       onNetworkChange: () => {
@@ -134,7 +138,7 @@ function boot(): void {
     },
     onDefaultMap: async () => {
       try {
-        const map = await loadMapFromUrl('/maps/mini.rbxlx');
+        const map = await loadMapFromUrl('/maps/map2.rbxl');
         engine.loadMapData(map);
         toaster.show('Varsayılan harita yüklendi.', 'info');
       } catch (e) {
