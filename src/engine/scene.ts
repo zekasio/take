@@ -255,12 +255,14 @@ function addLights(map: MapData, settings: QualitySettings, parent: Group): void
   const skyBottom = new Color(map.lighting.sky?.bottom ?? 0xd6e6f5);
   // Roblox Ambient is often near black; lift it so ceilings and indoor areas
   // are not pitch black in the browser renderer.
-  const ambient = new Color(map.lighting.ambient).lerp(new Color(0xffffff), 0.4);
+  // This map sets Ambient to pure black and is full of shadowed interiors, so
+  // unshadowed fill light has to come from the renderer side.
+  const ambient = new Color(map.lighting.ambient).lerp(new Color(0xffffff), 0.55);
   const brightness = Math.max(1, Math.min(3, map.lighting.brightness ?? 2));
 
-  parent.add(new HemisphereLight(skyTop, skyBottom, 0.85));
-  parent.add(new HemisphereLight(ambient, ambient, 0.35));
-  parent.add(new AmbientLight(0xffffff, 0.35));
+  parent.add(new HemisphereLight(skyTop, skyBottom, 1.0));
+  parent.add(new HemisphereLight(ambient, ambient, 0.5));
+  parent.add(new AmbientLight(0xffffff, 0.75));
 
   const t = ((map.lighting.clockTime % 24) / 24) * Math.PI * 2;
   const elevation = Math.sin(t - Math.PI / 2);
