@@ -3,6 +3,7 @@ import {
   DirectionalLight,
   Euler,
   Group,
+  AmbientLight,
   HemisphereLight,
   InstancedMesh,
   Matrix4,
@@ -252,15 +253,19 @@ export function buildMapScene(map: MapData, settings: QualitySettings): MapScene
 function addLights(map: MapData, settings: QualitySettings, parent: Group): void {
   const skyTop = new Color(map.lighting.sky?.top ?? 0x87b7e8);
   const skyBottom = new Color(map.lighting.sky?.bottom ?? 0xd6e6f5);
-  const ambient = new Color(map.lighting.ambient);
+  // Roblox Ambient is often near black; lift it so ceilings and indoor areas
+  // are not pitch black in the browser renderer.
+  const ambient = new Color(map.lighting.ambient).lerp(new Color(0xffffff), 0.4);
+  const brightness = Math.max(1, Math.min(3, map.lighting.brightness ?? 2));
 
-  parent.add(new HemisphereLight(skyTop, skyBottom, Math.max(0.35, map.lighting.brightness * 0.3)));
-  parent.add(new HemisphereLight(ambient, ambient, 0.3));
+  parent.add(new HemisphereLight(skyTop, skyBottom, 0.85));
+  parent.add(new HemisphereLight(ambient, ambient, 0.35));
+  parent.add(new AmbientLight(0xffffff, 0.35));
 
   const t = ((map.lighting.clockTime % 24) / 24) * Math.PI * 2;
   const elevation = Math.sin(t - Math.PI / 2);
   const azimuth = Math.cos(t - Math.PI / 2);
-  const sun = new DirectionalLight(0xfff2d0, Math.max(0.25, Math.min(3, map.lighting.brightness)) * 0.75);
+  const sun = new DirectionalLight(0xfff2d0, brightness * 0.6);
   sun.position.set(azimuth * 140, Math.max(30, elevation * 180), 70);
   if (settings.shadows) {
     sun.castShadow = true;

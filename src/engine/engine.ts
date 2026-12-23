@@ -135,7 +135,7 @@ export class Engine {
 
     this.cameraController = new OrbitCamera(this.aspect);
     this.scene.background = new Color(0x9ec9f0);
-    const hemi = new HemisphereLight(0xffffff, 0x444466, 0.9);
+    const hemi = new HemisphereLight(0xffffff, 0x66708c, 1.1);
     const dir = new DirectionalLight(0xffffff, 0.7);
     dir.position.set(5, 10, 7);
     dir.castShadow = this.quality.settings.shadows;
@@ -230,6 +230,8 @@ export class Engine {
   private applyEnvironment(): void {
     const lighting = this.map.lighting;
     const color = new Color(lighting.fogColor);
+    // A near-black fog colour would paint the sky and the far map black.
+    if (color.r + color.g + color.b < 0.25) color.set(0x9ec9f0);
     this.scene.background = color;
     if (lighting.fogEnd > 0 && lighting.fogEnd < 20000) {
       this.scene.fog = new Fog(color, lighting.fogStart, lighting.fogEnd);

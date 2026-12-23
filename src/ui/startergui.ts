@@ -134,6 +134,7 @@ export function renderStarterGui(doc: RbxDocument, container: HTMLElement): void
     const layer = h('div', 'startergui-layer');
     layer.style.position = 'fixed';
     layer.style.inset = '0';
+    layer.style.overflow = 'hidden';
     layer.style.pointerEvents = 'none';
     layer.style.zIndex = String(((sg.props as any).DisplayOrder ?? 0) + 10);
     container.appendChild(layer);
@@ -216,8 +217,11 @@ export function renderStarterGui(doc: RbxDocument, container: HTMLElement): void
         const ts = Number((node.props as any).TextSize ?? 14);
         el.style.fontSize = `${ts}px`;
         const scaled = (node.props as any).TextScaled === true;
+        el.dataset.textScaled = scaled ? '1' : '0';
+        el.dataset.isText = '1';
+        el.style.lineHeight = '1';
         if (scaled) el.style.fontSize = '100%';
-        el.style.fontFamily = 'Arial, sans-serif';
+        el.style.fontFamily = 'Arial, Helvetica, sans-serif';
         const xalign = Number((node.props as any).TextXAlignment ?? 2);
         el.style.textAlign = xalign === 0 ? 'left' : xalign === 1 ? 'right' : 'center';
         const yalign = Number((node.props as any).TextYAlignment ?? 1);
@@ -225,10 +229,15 @@ export function renderStarterGui(doc: RbxDocument, container: HTMLElement): void
         if ((node.props as any).TextWrapped === true) el.style.whiteSpace = 'normal';
         else el.style.whiteSpace = 'nowrap';
         el.style.overflow = 'hidden';
+        // Keep long labels inside the screen on small viewports.
+        el.style.maxWidth = '100%';
       }
 
       if (node.className === 'ScrollingFrame') {
-        el.style.overflow = 'auto';
+        el.style.overflowY = 'auto';
+        el.style.overflowX = 'hidden';
+        el.style.pointerEvents = 'auto';
+        el.style.touchAction = 'pan-y';
       }
 
       if ((node.props as any).ClipsDescendants === true) el.style.overflow = 'hidden';
@@ -249,5 +258,60 @@ export function renderStarterGui(doc: RbxDocument, container: HTMLElement): void
     };
 
     for (const c of sg.children) renderNode(c, layer);
+    makeResponsive(layer);
+  }
+}
+
+/** Keeps a ScreenGui inside the viewport and stops text from being cut off. */
+function makeResponsive(layer: HTMLElement): void {
+  const bounds = layer.getBoundingClientRect();
+  const elements = Array.from(layer.querySelectorAll<HTMLElement>('*'));
+  const narrow = bounds.width < 700;
+  // Panels built from screen percentages become too small to read on a phone.
+  // Give narrow containers a usable width before the text is fitted.
+  if (narrow) {
+    for (const el of elements) {
+      if (el.parentElement !== layer) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.width < 120 && rect.height > 24) {
+        el.style.width = `min(44vw, ${Math.round(Math.max(120, rect.width * 2.4))}px)`;
+      }
+    }
+  }
+  for (const el of elements) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    const inLayout = el.parentElement?.dataset.layout === 'list' || el.parentElement?.dataset.layout === 'grid';
+    // Nudge elements that hang off an edge back on screen.
+    if (!inLayout) {
+      if (rect.left < bounds.left) el.style.marginLeft = `${Math.round(bounds.left - rect.left)}px`;
+      if (rect.top < bounds.top) el.style.marginTop = `${Math.round(bounds.top - rect.top)}px`;
+      if (rect.right > bounds.right) {
+        el.style.maxWidth = `${Math.max(8, Math.round(rect.width - (rect.right - bounds.right)))}px`;
+      }
+      if (rect.bottom > bounds.bottom) {
+        el.style.maxHeight = `${Math.max(8, Math.round(rect.height - (rect.bottom - bounds.bottom)))}px`;
+      }
+    }
+    if (el.dataset.isText !== '1') continue;
+
+    // Very short rows (a list built for a desktop viewport) get a usable
+    // minimum height so the words stay readable on a phone.
+    if (inLayout && el.parentElement?.dataset.layout === 'list' && rect.height < 16) {
+      el.style.minHeight = '16px';
+    }
+
+    // Roblox TextScaled shrinks the text until it fits its box.
+    const width = el.clientWidth || rect.width;
+    const height = el.clientHeight || rect.height;
+    const text = el.textContent ?? '';
+    if (el.dataset.textScaled === '1') {
+      const byHeight = height * 0.9;
+      const byWidth = width / (Math.max(1, text.length) * 0.55);
+      const size = Math.max(8, Math.min(byHeight, byWidth, 96));
+      el.style.fontSize = `${size.toFixed(1)}px`;
+    } else if (height < 12) {
+      el.style.fontSize = `${Math.max(9, height * 0.85)}px`;
+    }
   }
 }

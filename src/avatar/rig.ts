@@ -19,6 +19,7 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  Box3,
   CylinderGeometry,
   DoubleSide,
 } from 'three';
@@ -116,6 +117,8 @@ export class AvatarRig {
   private readonly options: RigOptions;
   private label: Sprite | null = null;
   private currentPartKey = '';
+  /** Real head bounds (in head-local space) once the head mesh is loaded. */
+  private headBox = new Box3(new Vector3(-0.625, -0.625, -0.625), new Vector3(0.625, 0.625, 0.625));
   private pendingLoads = 0;
   private readyResolve: (() => void) | null = null;
   readonly ready: Promise<void>;
@@ -283,10 +286,15 @@ export class AvatarRig {
       geometry.computeBoundingBox();
       const box = geometry.boundingBox;
       const size = box ? new Vector3().subVectors(box.max, box.min) : new Vector3(1, 1, 1);
-      const maxDim = Math.max(size.x, size.y, size.z) || 1;
       const target = 1.25 * headScale;
-      const s = target / maxDim;
-      geometry.scale(s, s, s);
+      // Roblox heads are a 1.25 cube. Scaling only by the largest dimension
+      // left this mesh short and narrow, so the head looked squeezed and the
+      // hat sat above it. Fit every axis to the head box instead.
+      geometry.scale(
+        target / (size.x || target),
+        target / (size.y || target),
+        target / (size.z || target),
+      );
       geometry.computeBoundingBox();
       const b2 = geometry.boundingBox!;
       // Center the geometry on its own bounding box.
@@ -294,8 +302,14 @@ export class AvatarRig {
       const cy = (b2.min.y + b2.max.y) / 2;
       const cz = (b2.min.z + b2.max.z) / 2;
       geometry.translate(-cx, -cy, -cz);
+      geometry.computeBoundingBox();
+      this.headBox.copy(geometry.boundingBox!);
       mesh.geometry.dispose();
       mesh.geometry = geometry;
+      // The face and hats were built before the mesh arrived: realign them to
+      // the real head bounds so the face does not fight the head surface and
+      // hats sit on the head top instead of floating.
+      this.alignHeadChildren();
     } catch {
       // Keep the empty geometry if the mesh cannot be loaded.
     } finally {
@@ -325,6 +339,18 @@ export class AvatarRig {
     this.setClothing(config.shirtUrl, config.pantsUrl);
   }
 
+  /** Puts the face plane on the real head front and rebuilds head accessories. */
+  private alignHeadChildren(): void {
+    const head = this.parts.get('head');
+    const face = head?.children.find((c) => c.name === 'face') as Mesh | undefined;
+    if (face) {
+      const width = this.headBox.max.x - this.headBox.min.x || 1.25;
+      face.position.set(0, 0, this.headBox.min.z - 0.01);
+      face.scale.setScalar(Math.max(1, width / 1.2));
+    }
+    this.rebuildAccessories();
+  }
+
   private setFace(url: string | null): void {
     const head = this.parts.get('head');
     if (!head) return;
@@ -345,7 +371,7 @@ export class AvatarRig {
     });
     const plane = new Mesh(new PlaneGeometry(1.2, 1.2), material);
     plane.name = 'face';
-    plane.position.set(0, 0, -0.635);
+    plane.position.set(0, 0, this.headBox.min.z - 0.01);
     plane.rotation.y = Math.PI;
     head.add(plane);
 
@@ -545,8 +571,27 @@ export class AvatarRig {
       const parent = parentPart ?? this.group;
       const partPos = parentPart ? parentPart.position : new Vector3(0, 0, 0);
       const localAnchor = anchor.clone().sub(partPos);
+      const onHead = accessory.kind === 'hat' || accessory.kind === 'hair' || accessory.kind === 'face';
       if (accessory.meshId) {
         holder.position.copy(localAnchor);
+      } else if (onHead) {
+        // Sit the item on the real head box so a hat never floats above it.
+        if (accessory.kind === 'face') {
+          holder.position.set(0, 0, this.headBox.min.z - 0.03);
+        } else {
+          holder.position.set(
+            0,
+            this.headBox.max.y - 0.02 + accessory.size[1] / 2,
+            accessory.offset[2],
+          );
+        }
+        holder.rotation.copy(
+          new Euler(
+            (accessory.rotation[0] * Math.PI) / 180,
+            (accessory.rotation[1] * Math.PI) / 180,
+            (accessory.rotation[2] * Math.PI) / 180,
+          ),
+        );
       } else {
         holder.position.copy(localAnchor);
         holder.position.add(new Vector3(...accessory.offset));
@@ -623,7 +668,34 @@ export class AvatarRig {
       }
       const acf = accessory.attachmentCFrame;
       const hcf = accessory.handleCFrame;
-      if (acf && acf.length >= 12) {
+      const onHead = accessory.kind === 'hat' || accessory.kind === 'hair' || accessory.kind === 'face';
+      const raw = geometry.boundingBox;
+      const scaled = raw
+        ? new Box3(
+            new Vector3(raw.min.x * mesh.scale.x, raw.min.y * mesh.scale.y, raw.min.z * mesh.scale.z),
+            new Vector3(raw.max.x * mesh.scale.x, raw.max.y * mesh.scale.y, raw.max.z * mesh.scale.z),
+          )
+        : null;
+      if (onHead && scaled) {
+        // Head items are anchored to the real head box, not to the accessory's
+        // own attachment CFrame (that space does not match the head). This is
+        // what made hats hang in the air and head meshes look squeezed/rotated.
+        const center = scaled.getCenter(new Vector3());
+        const width = scaled.max.x - scaled.min.x;
+        const height = scaled.max.y - scaled.min.y;
+        const headHeight = this.headBox.max.y - this.headBox.min.y;
+        const headTop = this.headBox.max.y;
+        const headFront = this.headBox.min.z;
+        if (height > headHeight * 1.05 && width > headHeight * 0.9) {
+          // A head-replacing mesh: keep its own origin on the head centre.
+          mesh.position.set(-center.x, -center.y, -center.z);
+        } else if (accessory.kind === 'face') {
+          mesh.position.set(-center.x, -center.y, headFront - 0.02 - scaled.max.z);
+        } else {
+          mesh.position.set(-center.x, headTop + 0.02 - scaled.min.y, -center.z);
+        }
+        mesh.quaternion.identity();
+      } else if (acf && acf.length >= 12) {
         // Attachment CFrame: place the Handle so its attachment point lands
         // on the holder anchor (inverse transform).
         applyCFrame(mesh, acf, true);
