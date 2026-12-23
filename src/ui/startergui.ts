@@ -477,8 +477,8 @@ function makeResponsive(layer: HTMLElement): void {
     const text = (span ?? el).textContent ?? '';
     const target = span ?? el;
     if (el.dataset.textScaled === '1') {
-      const byHeight = height * 0.75;
-      const byWidth = width / (Math.max(1, text.length) * 0.52);
+      const byHeight = height * 0.72;
+      const byWidth = width / (Math.max(1, text.length) * 0.63);
       target.style.fontSize = `${Math.max(8, Math.min(byHeight, byWidth, 96)).toFixed(1)}px`;
     } else if (height < 12) {
       target.style.fontSize = `${Math.max(9, height * 0.8)}px`;
@@ -486,7 +486,7 @@ function makeResponsive(layer: HTMLElement): void {
       // A fixed TextSize can be taller than its row. Fit it instead of
       // letting the glyphs touch the border.
       const current = parseFloat(target.style.fontSize || '0');
-      const fit = Math.min(height * 0.72, width / (Math.max(1, text.length) * 0.55));
+      const fit = Math.min(height * 0.72, width / (Math.max(1, text.length) * 0.62));
       if (current > fit) target.style.fontSize = `${Math.max(8, fit).toFixed(1)}px`;
     }
   }
