@@ -676,21 +676,35 @@ export class AvatarRig {
             new Vector3(raw.max.x * mesh.scale.x, raw.max.y * mesh.scale.y, raw.max.z * mesh.scale.z),
           )
         : null;
-      if (onHead && scaled) {
-        // Head items are anchored to the real head box, not to the accessory's
-        // own attachment CFrame (that space does not match the head). This is
-        // what made hats hang in the air and head meshes look squeezed/rotated.
+      if (onHead && acf && acf.length >= 12) {
+        // Roblox welds an accessory so its own attachment point meets the
+        // matching attachment on the head. Use that, then push the item down
+        // if its lowest point still hangs above the head.
+        applyCFrame(mesh, acf, true);
+        const attach = accessory.kind === 'face'
+          ? new Vector3(0, 0, this.headBox.min.z)
+          : new Vector3(0, this.headBox.max.y - 0.02, 0);
+        mesh.position.add(attach);
+        mesh.updateMatrix();
+        if (scaled) {
+          const box = scaled.clone().applyMatrix4(mesh.matrix);
+          const clearance = box.min.y - this.headBox.max.y;
+          const height = box.max.y - box.min.y;
+          if (height < this.headBox.max.y - this.headBox.min.y && clearance > 0.05) {
+            mesh.position.y -= clearance;
+          }
+        }
+      } else if (onHead && scaled) {
+        // No attachment data: place the item by its own bounds.
         const center = scaled.getCenter(new Vector3());
         const width = scaled.max.x - scaled.min.x;
         const height = scaled.max.y - scaled.min.y;
         const headHeight = this.headBox.max.y - this.headBox.min.y;
         const headTop = this.headBox.max.y;
-        const headFront = this.headBox.min.z;
         if (height > headHeight * 1.05 && width > headHeight * 0.9) {
-          // A head-replacing mesh: keep its own origin on the head centre.
           mesh.position.set(-center.x, -center.y, -center.z);
         } else if (accessory.kind === 'face') {
-          mesh.position.set(-center.x, -center.y, headFront - 0.02 - scaled.max.z);
+          mesh.position.set(-center.x, -center.y, this.headBox.min.z - 0.02 - scaled.max.z);
         } else {
           mesh.position.set(-center.x, headTop + 0.02 - scaled.min.y, -center.z);
         }
