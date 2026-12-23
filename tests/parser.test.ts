@@ -154,7 +154,7 @@ describe('XML .rbxlx parser', () => {
   it('finds spawns, decals and lights', () => {
     expect(map.spawns.length).toBe(2);
     const ramp = map.parts.find((p) => p.name === 'Ramp');
-    expect(ramp?.decal?.face).toBe('back');
+    expect(ramp?.decals?.[0]?.face).toBe('back');
     expect(map.lights.length).toBe(1);
     expect(map.lighting.fogEnd).toBe(900);
   });

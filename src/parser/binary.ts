@@ -16,6 +16,9 @@ import { createNode, type RbxDocument, type RbxNode } from './model';
 
 const MAX_CHUNK_SIZE = 512 * 1024 * 1024;
 
+/** Collected orientation warnings, surfaced once by parseBinary. */
+const ID_WARNINGS = new Set<string>();
+
 
 /** Axis aligned rotation ids, row major matrices. */
 const ROTATION_IDS: Record<number, number[]> = {
@@ -228,21 +231,23 @@ function readInterleavedF32(r: Reader, count: number): number[] {
   return out;
 }
 
-function readOrientIdTable(): number[][] {
-  // Collect the 24 predefined orientation matrices from ROTATION_IDS in key order.
-  const keys = Object.keys(ROTATION_IDS).map(Number).sort((a, b) => a - b);
-  return keys.map((k) => ROTATION_IDS[k]!);
-}
-const ORIENT_TABLE = readOrientIdTable();
-
+/**
+ * Property arrays. The optional flag (bit 0x80) is followed by one presence
+ * byte per value; only the present values are stored in the stream, so they
+ * must be read as a shorter run and then placed back at their real index.
+ */
 function readPropArray(r: Reader, type: number, count: number, sharedStrings: string[]): unknown[] {
   const t = type & 0x7f;
-  const optional = (type & 0x80) !== 0;
-  let presence: boolean[] | null = null;
-  if (optional) {
-    presence = [];
-    for (let i = 0; i < count; i++) presence.push(r.u8() !== 0);
-  }
+  if ((type & 0x80) === 0) return readPropValues(r, t, count, sharedStrings);
+  const present: number[] = [];
+  for (let i = 0; i < count; i++) if (r.u8() !== 0) present.push(i);
+  const values = readPropValues(r, t, present.length, sharedStrings);
+  const out = new Array<unknown>(count);
+  for (let k = 0; k < present.length; k++) out[present[k]!] = values[k];
+  return out;
+}
+
+function readPropValues(r: Reader, t: number, count: number, sharedStrings: string[]): unknown[] {
   switch (t) {
     case 0x01: { // String
       const out: string[] = [];
@@ -301,8 +306,8 @@ function readPropArray(r: Reader, type: number, count: number, sharedStrings: st
       for (let i = 0; i < count; i++) out.push(r.u8());
       return out;
     }
-    case 0x0b: { // BrickColor (stored as interleaved i32 index)
-      const idxs = readInterleavedI32(r, count);
+    case 0x0b: { // BrickColor (interleaved u32 palette index, not zigzag)
+      const idxs = readInterleavedU32(r, count);
       return idxs.map((idx) => brickColorToRgb(idx));
     }
     case 0x0c: { // Color3
@@ -342,8 +347,16 @@ function readPropArray(r: Reader, type: number, count: number, sharedStrings: st
         const oid = r.u8();
         orientIds[i] = oid;
         if (oid > 0) {
-          const idx = Math.min(oid - 1, ORIENT_TABLE.length - 1);
-          matrices[i] = [...(ORIENT_TABLE[idx] ?? ROTATION_IDS[0x02]!)];
+          // The stored byte IS the Roblox orientation id (0x02 = identity).
+          // Indexing a compacted table by oid - 1 read the wrong matrix and
+          // turned floors into walls.
+          const m = ROTATION_IDS[oid];
+          if (!m) {
+            ID_WARNINGS.add(`Bilinmeyen CFrame orientId 0x${oid.toString(16)}, düz matris kullanıldı.`);
+            matrices[i] = [...ROTATION_IDS[0x02]!];
+          } else {
+            matrices[i] = [...m];
+          }
         } else if (t === 0x11) {
           const qx = r.f32(); const qy = r.f32(); const qz = r.f32(); const qw = r.f32();
           // quaternion to rotation matrix (row-major). Use simple conversion.
@@ -624,6 +637,8 @@ export function parseBinary(buffer: ArrayBuffer | Uint8Array, sourceName = 'map.
     warnings.push(`Desteklenmeyen sınıf(lar) yok sayıldı: ${[...unknownClasses].slice(0, 8).join(', ')}`);
   }
   if (instances.length === 0) warnings.push('Dosyada hiç nesne bulunamadı.');
+  for (const w of ID_WARNINGS) warnings.push(w);
+  ID_WARNINGS.clear();
 
   return { root, warnings, source: sourceName };
 }

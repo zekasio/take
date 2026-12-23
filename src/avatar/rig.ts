@@ -113,6 +113,8 @@ export class AvatarRig {
   private readonly pieceOwner = new Map<string, BodyPart>();
   private readonly clothingMaterials = new Map<string, MeshStandardMaterial[]>();
   private readonly accessoryGroup = new Group();
+  /** Every accessory holder we attached, so a rebuild can remove the real ones. */
+  private readonly accessoryHolders: Group[] = [];
   private readonly textures: Texture[] = [];
   private readonly options: RigOptions;
   private label: Sprite | null = null;
@@ -186,9 +188,11 @@ export class AvatarRig {
     if (this.config.rig === 'R15') {
       const head = this.createHeadMesh([0, 4.9 * sc.h, 0], sc.head);
       this.parts.set('head', head);
-      this.parts.set('head', head);
-      make('upperTorso', 'torso', [2 * sc.w, 1.1 * sc.h, 1 * sc.d], [0, 3.7 * sc.h, 0]);
-      make('lowerTorso', 'torso', [2 * sc.w, 0.8 * sc.h, 1 * sc.d], [0, 2.75 * sc.h, 0]);
+      // One shared torso pivot: rotating upper and lower torso on their own
+      // centres tore the body in half during animation.
+      const torsoPivot = makePivot('torso', [0, 3.25 * sc.h, 0]);
+      make('upperTorso', 'torso', [2 * sc.w, 1.1 * sc.h, 1 * sc.d], [0, 0.45 * sc.h, 0], torsoPivot);
+      make('lowerTorso', 'torso', [2 * sc.w, 0.8 * sc.h, 1 * sc.d], [0, -0.5 * sc.h, 0], torsoPivot);
 
       for (const side of [-1, 1] as const) {
         const armPart: BodyPart = side === 1 ? 'leftArm' : 'rightArm';
@@ -207,7 +211,6 @@ export class AvatarRig {
       }
     } else {
       const head = this.createHeadMesh([0, 4.625 * sc.h, 0], sc.head);
-      this.parts.set('head', head);
       this.parts.set('head', head);
       const torso = make('torso', 'torso', [2 * sc.w, 2 * sc.h, 1 * sc.d], [0, 3 * sc.h, 0]);
       this.parts.set('torso', torso);
@@ -339,9 +342,24 @@ export class AvatarRig {
     this.setClothing(config.shirtUrl, config.pantsUrl);
   }
 
+  /** Distance from the rig origin to the top of the torso. */
+  private torsoTopY(): number {
+    const sc = this.robloxScales();
+    if (this.config.rig === 'R15') {
+      const upper = this.pieceMeshes.get('upperTorso');
+      if (upper) return upper.position.y + 0.55 * sc.h;
+      return 4.25 * sc.h;
+    }
+    const torso = this.parts.get('torso');
+    return torso ? torso.position.y + sc.h : 4 * sc.h;
+  }
+
   /** Puts the face plane on the real head front and rebuilds head accessories. */
   private alignHeadChildren(): void {
     const head = this.parts.get('head');
+    // Seat the head on the torso using the real mesh bounds instead of a
+    // fixed multiplier, so a scaled head neither sinks in nor floats.
+    if (head) head.position.y = this.torsoTopY() - this.headBox.min.y;
     const face = head?.children.find((c) => c.name === 'face') as Mesh | undefined;
     if (face) {
       const width = this.headBox.max.x - this.headBox.min.x || 1.25;
@@ -554,10 +572,18 @@ export class AvatarRig {
   }
 
   private rebuildAccessories(): void {
+    // Holders live under the head/torso meshes, not under accessoryGroup, so
+    // clearing accessoryGroup left every old hat in place and doubled them on
+    // each rebuild. Remove them from their real parent.
     for (const child of [...this.accessoryGroup.children]) {
       this.accessoryGroup.remove(child);
       disposeObject(child);
     }
+    for (const holder of this.accessoryHolders) {
+      holder.removeFromParent();
+      disposeObject(holder);
+    }
+    this.accessoryHolders.length = 0;
     for (const accessory of this.config.accessories) {
       const anchor = this.anchorFor(accessory);
       const holder = new Group();
@@ -633,6 +659,7 @@ export class AvatarRig {
         holder.add(mesh);
       }
       parent.add(holder);
+      this.accessoryHolders.push(holder);
     }
   }
 
@@ -873,6 +900,9 @@ export class AvatarRig {
         return new Vector3(0, headY, -0.62 * sc.d);
       case 'shoulder':
         return new Vector3(0, 3.4 * sc.h, 0);
+      case 'neck':
+        // Neck items sit at the top of the torso, not on a shoulder.
+        return new Vector3(0, 4 * sc.h, 0);
       default:
         return new Vector3(0, 3 * sc.h, 0);
     }
@@ -910,12 +940,8 @@ export class AvatarRig {
         setRot(this.parts.get('head'));
         break;
       case 'Torso':
-        if (this.config.rig === 'R15') {
-          setRot(this.pieceMeshes.get('upperTorso'));
-          setRot(this.pieceMeshes.get('lowerTorso'));
-        } else {
-          setRot(this.parts.get('torso'));
-        }
+        if (this.config.rig === 'R15') setRot(this.pivots.get('torso'));
+        else setRot(this.parts.get('torso'));
         break;
       case 'Left Arm':
         setRot(this.pivots.get('leftArm'));
@@ -934,11 +960,54 @@ export class AvatarRig {
     }
   }
 
+  private emote: { name: string; time: number; duration: number } | null = null;
+
+  /** Plays a named emote from the StarterGui Animations list. */
+  playAnimation(name: string, duration = 6): void {
+    this.emote = { name, time: 0, duration };
+  }
+
+  get emoteName(): string | null {
+    return this.emote?.name ?? null;
+  }
+
+  private updateEmote(dt: number): boolean {
+    const emote = this.emote;
+    if (!emote) return false;
+    emote.time += dt;
+    if (emote.time > emote.duration) {
+      this.emote = null;
+      return false;
+    }
+    const t = emote.time;
+    const lower = emote.name.toLowerCase();
+    const fast = lower.includes('dance') || lower.includes('dans') ? 1.7 : 1;
+    const swing = Math.sin(t * 6 * fast);
+    const leftArm = this.pivots.get('leftArm');
+    const rightArm = this.pivots.get('rightArm');
+    const leftLeg = this.pivots.get('leftLeg');
+    const rightLeg = this.pivots.get('rightLeg');
+    if (leftArm && rightArm) {
+      leftArm.rotation.x = -2.0 + swing * 0.45;
+      rightArm.rotation.x = -2.0 - swing * 0.45;
+      leftArm.rotation.z = 0.3 + swing * 0.2;
+      rightArm.rotation.z = -0.3 - swing * 0.2;
+    }
+    if (leftLeg && rightLeg) {
+      leftLeg.rotation.x = swing * 0.35;
+      rightLeg.rotation.x = -swing * 0.35;
+    }
+    this.parts.get('head')?.rotation.set(0, swing * 0.25, 0);
+    return true;
+  }
+
   update(dt: number, speed: number, grounded: boolean, verticalVelocity: number, sitting = false): void {
+    if (this.updateEmote(dt)) return;
     void this.keyframePlayer.update(this, dt, speed, grounded, verticalVelocity, sitting);
   }
 
   resetPose(): void {
+    this.emote = null;
     for (const pivot of this.pivots.values()) pivot.rotation.set(0, 0, 0);
     this.parts.get('head')?.rotation.set(0, 0, 0);
   }

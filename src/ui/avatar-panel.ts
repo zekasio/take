@@ -25,6 +25,7 @@ const KIND_LABELS: Record<AccessoryKind, string> = {
   hair: 'Saç',
   back: 'Sırt',
   shoulder: 'Omuz',
+  neck: 'Boyun',
   face: 'Yüz',
 };
 

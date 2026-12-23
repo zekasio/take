@@ -9,6 +9,29 @@ export interface DecalData {
   face: 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom';
 }
 
+export interface MeshData {
+  kind: 'special' | 'cylinder' | 'block' | 'meshpart';
+  meshId: string | null;
+  textureId: string | null;
+  scale: [number, number, number];
+}
+
+export interface SoundData {
+  soundId: string | null;
+  volume: number;
+  looped: boolean;
+  playing: boolean;
+  position: [number, number, number];
+}
+
+export interface SurfaceGuiData {
+  text: string | null;
+  image: string | null;
+  color: number;
+  face: DecalData['face'];
+  lightInfluence: number;
+}
+
 export interface PartData {
   className: string;
   name: string;
@@ -21,16 +44,23 @@ export interface PartData {
   anchored: boolean;
   shape: PartShape;
   material: string;
-  decal?: DecalData;
+  decals?: DecalData[];
+  mesh?: MeshData;
+  surface?: SurfaceGuiData;
+  isSeat?: boolean;
+  clickDistance?: number;
+  sound?: SoundData;
 }
 
 export interface LightData {
-  kind: 'point' | 'spot';
+  kind: 'point' | 'spot' | 'surface';
   position: [number, number, number];
   color: number;
   brightness: number;
   range: number;
   angle: number;
+  /** Direction face for SpotLight/SurfaceLight, in the Roblox face order. */
+  face?: number;
 }
 
 export interface SpawnData {
@@ -59,6 +89,7 @@ export interface MapData {
   name: string;
   parts: PartData[];
   lights: LightData[];
+  sounds: SoundData[];
   spawns: SpawnData[];
   lighting: LightingData;
   warnings: string[];
@@ -74,8 +105,12 @@ const PART_CLASSES = new Set([
   'MeshPart',
   'SpawnLocation',
   'UnionOperation',
-  'NegateOperation',
+  'Seat',
+  'VehicleSeat',
 ]);
+
+/** Classes that only carve holes in unions and must never be drawn as blocks. */
+const NEGATE_CLASSES = new Set(['NegateOperation']);
 
 const MATERIALS: Record<number, string> = {
   256: 'Plastic',
@@ -101,6 +136,18 @@ const MATERIALS: Record<number, string> = {
   1328: 'Snow',
   1536: 'Ice',
   1552: 'Glacier',
+  288: 'Neon',
+  788: 'Basalt',
+  804: 'CrackedLava',
+  820: 'Limestone',
+  836: 'Pavement',
+  1284: 'LeafyGrass',
+  1344: 'Mud',
+  1360: 'Ground',
+  1376: 'Asphalt',
+  1392: 'Salt',
+  1568: 'Glass',
+  1584: 'ForceField',
   1792: 'Air',
   2048: 'Water',
 };
@@ -121,6 +168,16 @@ const PART_TYPES: Record<number, PartShape> = {
   3: 'wedge',
   4: 'cornerWedge',
 };
+
+/** Sky colours accept only colour-typed values; strings and booleans are not colours. */
+function readColorProp(node: RbxNode, ...names: string[]): number | null {
+  for (const name of names) {
+    const raw = readProp<unknown>(node, name);
+    if (Array.isArray(raw) && raw.length >= 3) return colorToHex(raw);
+    if (typeof raw === 'number' && !Number.isInteger(raw)) return null;
+  }
+  return null;
+}
 
 export function colorToHex(rgb: unknown, fallback = 0x8a8a8a): number {
   if (typeof rgb === 'number') return clampHex(rgb);
@@ -189,27 +246,107 @@ function readShape(node: RbxNode): PartShape {
   return 'box';
 }
 
-function readDecal(parent: RbxNode): DecalData | undefined {
-  let best: DecalData | undefined;
+function readFace(raw: unknown): DecalData['face'] {
+  if (typeof raw === 'number') return FACE_NAMES[raw] ?? 'front';
+  if (typeof raw === 'string') {
+    const lower = raw.toLowerCase();
+    if (lower in FACE_NAMES) return lower as DecalData['face'];
+  }
+  return 'front';
+}
+
+/** Every Decal/Texture on the part, one per face, not just the first. */
+function readDecals(parent: RbxNode): DecalData[] | undefined {
+  const out: DecalData[] = [];
   for (const child of parent.children) {
     if (child.className !== 'Decal' && child.className !== 'Texture') continue;
     const texture = readProp<string>(child, 'Texture', 'TextureContent', 'TextureId');
-    const faceRaw = readProp<number | string>(child, 'Face');
-    const face =
-      typeof faceRaw === 'number'
-        ? (FACE_NAMES[faceRaw] ?? 'front')
-        : typeof faceRaw === 'string'
-          ? ((faceRaw.toLowerCase() as DecalData['face']) ?? 'front')
-          : 'front';
-    best = {
+    out.push({
       texture: typeof texture === 'string' && texture.length > 0 ? texture : null,
       color: colorToHex(readProp(child, 'Color3', 'Color'), 0xffffff),
       transparency: Number(readProp<number>(child, 'Transparency') ?? 0),
-      face,
-    };
-    break;
+      face: readFace(readProp(child, 'Face')),
+    });
   }
-  return best;
+  return out.length > 0 ? out : undefined;
+}
+
+function readMesh(parent: RbxNode): MeshData | undefined {
+  for (const child of parent.children) {
+    if (child.className === 'SpecialMesh') {
+      const kindRaw = Number(readProp<number>(child, 'MeshType') ?? 0);
+      const kind: MeshData['kind'] = kindRaw === 2 ? 'cylinder' : kindRaw === 3 ? 'block' : 'special';
+      return {
+        kind,
+        meshId: asId(readProp<string>(child, 'MeshId')),
+        textureId: asId(readProp<string>(child, 'TextureId')),
+        scale: readVector3(child, ['Scale', 'size', 'Size'], [1, 1, 1]),
+      };
+    }
+    if (child.className === 'CylinderMesh') {
+      return {
+        kind: 'cylinder',
+        meshId: null,
+        textureId: asId(readProp<string>(child, 'TextureId')),
+        scale: readVector3(child, ['Scale', 'size', 'Size'], [1, 1, 1]),
+      };
+    }
+    if (child.className === 'BlockMesh') {
+      return {
+        kind: 'block',
+        meshId: null,
+        textureId: asId(readProp<string>(child, 'TextureId')),
+        scale: readVector3(child, ['Scale', 'size', 'Size'], [1, 1, 1]),
+      };
+    }
+  }
+  if (parent.className === 'MeshPart') {
+    const meshId = asId(readProp<string>(parent, 'MeshId', 'MeshID'));
+    if (meshId) {
+      return {
+        kind: 'meshpart',
+        meshId,
+        textureId: asId(readProp<string>(parent, 'TextureId', 'TextureID')),
+        scale: [1, 1, 1],
+      };
+    }
+  }
+  return undefined;
+}
+
+function asId(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function readSurfaceGui(parent: RbxNode): SurfaceGuiData | undefined {
+  const gui = parent.children.find((c) => c.className === 'SurfaceGui');
+  if (!gui) return undefined;
+  const label = gui.children.find((c) => c.className === 'TextLabel' || c.className === 'TextButton');
+  const image = gui.children.find((c) => c.className === 'ImageLabel' || c.className === 'ImageButton');
+  const text = label ? readProp<string>(label, 'Text') : null;
+  const imageId = image ? readProp<string>(image, 'Image') : null;
+  if (!text && !imageId) return undefined;
+  return {
+    text: typeof text === 'string' && text.length > 0 ? text : null,
+    image: asId(imageId),
+    color: colorToHex(readProp(label ?? gui, 'TextColor3', 'BackgroundColor3') ?? [1, 1, 1], 0xffffff),
+    face: readFace(readProp(gui, 'Face')),
+    lightInfluence: Number(readProp<number>(label ?? gui, 'LightInfluence') ?? 0),
+  };
+}
+
+function readSoundAt(node: RbxNode, position: [number, number, number]): SoundData | undefined {
+  const sound = node.children.find((c) => c.className === 'Sound');
+  if (!sound) return undefined;
+  const id = asId(readProp<string>(sound, 'SoundId', 'SoundIdContent'));
+  if (!id) return undefined;
+  return {
+    soundId: id,
+    volume: Number(readProp<number>(sound, 'Volume') ?? 0.5),
+    looped: Boolean(readProp<boolean>(sound, 'Looped') ?? false),
+    playing: Boolean(readProp<boolean>(sound, 'Playing') ?? false),
+    position,
+  };
 }
 
 function readLights(parent: RbxNode, position: [number, number, number]): LightData[] {
@@ -218,13 +355,17 @@ function readLights(parent: RbxNode, position: [number, number, number]): LightD
     if (child.className !== 'PointLight' && child.className !== 'SpotLight' && child.className !== 'SurfaceLight')
       continue;
     if (readProp<boolean>(child, 'Enabled') === false) continue;
+    const kind: LightData['kind'] =
+      child.className === 'SpotLight' ? 'spot' : child.className === 'SurfaceLight' ? 'surface' : 'point';
+    const face = readProp<number>(child, 'Face');
     out.push({
-      kind: child.className === 'SpotLight' ? 'spot' : 'point',
+      kind,
       position,
       color: colorToHex(readProp(child, 'Color'), 0xffffff),
       brightness: Math.max(0, Number(readProp<number>(child, 'Brightness') ?? 1)),
       range: Math.max(1, Number(readProp<number>(child, 'Range') ?? 8)),
       angle: Math.max(1, Number(readProp<number>(child, 'Angle') ?? 90)),
+      face: typeof face === 'number' ? face : 5,
     });
   }
   return out;
@@ -254,6 +395,8 @@ export function documentToMap(doc: RbxDocument): MapData {
   const boundsMax: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   const unsupported = new Set<string>();
   let meshFallbacks = 0;
+  let negates = 0;
+  const sounds: SoundData[] = [];
 
   const updateBounds = (p: PartData): void => {
     const r = p.rotation;
@@ -287,18 +430,30 @@ export function documentToMap(doc: RbxDocument): MapData {
       };
       const sky = node.children.find((c) => c.className === 'Sky');
       if (sky) {
+        // SkyboxUp/Dn are content strings, CelestialBodiesShown is a boolean
+        // and SunAngularSize a number: only colour typed props may go through
+        // colorToHex, everything else used to turn the sky into noise.
+        const topColor = readColorProp(sky, 'SkyboxUp', 'SkyboxUpColor');
+        const bottomColor = readColorProp(sky, 'SkyboxDn', 'SkyboxDnColor');
         lighting.sky = {
-          top: colorToHex(readProp(sky, 'SkyboxUp', 'CelestialBodiesShown') ?? [0.35, 0.55, 0.9]),
-          bottom: colorToHex(readProp(sky, 'SkyboxDn') ?? [0.75, 0.85, 0.95]),
-          sun: colorToHex(readProp(sky, 'SunAngularSize') ?? [1, 0.95, 0.85]),
+          top: topColor ?? 0x59a0e8,
+          bottom: bottomColor ?? 0xd6e6f5,
+          sun: readColorProp(sky, 'SunColor') ?? 0xfff2d0,
           starCount: Number(readProp(sky, 'StarCount') ?? 0),
         };
       }
     }
 
+    if (NEGATE_CLASSES.has(node.className)) {
+      // A negate part is a subtraction hint for a union, never solid geometry.
+      negates++;
+      return;
+    }
+
     if (PART_CLASSES.has(node.className)) {
       const cf = readCFrame(node);
       const isSpawn = node.className === 'SpawnLocation';
+      const isSeat = node.className === 'Seat' || node.className === 'VehicleSeat';
       const size = readVector3(node, ['size', 'Size'], isSpawn ? [6, 1, 6] : [4, 1, 2]);
       size[0] = Math.max(0.05, Math.abs(size[0]));
       size[1] = Math.max(0.05, Math.abs(size[1]));
@@ -315,16 +470,31 @@ export function documentToMap(doc: RbxDocument): MapData {
         anchored: Boolean(readProp<boolean>(node, 'Anchored') ?? true),
         shape: readShape(node),
         material: readMaterial(node),
-        decal: readDecal(node),
       };
-      if (node.className === 'MeshPart' || node.className === 'UnionOperation') {
-        const meshId = readProp<string>(node, 'MeshId', 'MeshID');
-        if (meshId) meshFallbacks++;
+      const decals = readDecals(node);
+      if (decals) part.decals = decals;
+      const mesh = readMesh(node);
+      if (mesh) {
+        part.mesh = mesh;
+        if (mesh.kind === 'meshpart') meshFallbacks++;
       }
+      const surface = readSurfaceGui(node);
+      if (surface) part.surface = surface;
+      if (isSeat) part.isSeat = true;
+      const click = node.children.find((c) => c.className === 'ClickDetector' || c.className === 'ProximityPrompt');
+      if (click) {
+        part.clickDistance = Number(readProp<number>(click, 'MaxActivationDistance') ?? 32);
+      }
+      const sound = readSoundAt(node, cf.position);
+      if (sound) part.sound = sound;
+      if (sound) sounds.push(sound);
       parts.push(part);
       updateBounds(part);
       lights.push(...readLights(node, cf.position));
       if (isSpawn) spawns.push({ position: cf.position, rotation: part.rotation });
+      // Decals, lights, meshes, sounds and GUIs were read from the children
+      // above; recursing into them only produced bogus "unsupported" warnings.
+      return;
     } else if (
       !SUPPORTED_TREE_CLASSES.has(node.className) &&
       node !== doc.root &&
@@ -341,7 +511,8 @@ export function documentToMap(doc: RbxDocument): MapData {
 
   for (const child of doc.root.children) visit(child);
 
-  if (meshFallbacks > 0) warnings.push(`${meshFallbacks} MeshPart için box fallback kullanıldı.`);
+  if (meshFallbacks > 0) warnings.push(`${meshFallbacks} mesh parçası için gövde kutusu kullanıldı.`);
+  if (negates > 0) warnings.push(`${negates} NegateOperation parçası çizilmedi (delik parçası).`);
   if (unsupported.size > 0) {
     warnings.push(`Desteklenmeyen nesneler yok sayıldı: ${[...unsupported].slice(0, 6).join(', ')}`);
   }
@@ -365,6 +536,7 @@ export function documentToMap(doc: RbxDocument): MapData {
     name: doc.source.replace(/\.[^.]+$/, ''),
     parts,
     lights,
+    sounds,
     spawns,
     lighting,
     warnings: uniqueWarnings,
@@ -410,6 +582,12 @@ const SUPPORTED_TREE_CLASSES = new Set([
   'PointLight',
   'SpotLight',
   'SurfaceLight',
+  'ClickDetector',
+  'ProximityPrompt',
+  'Sound',
+  'Seat',
+  'VehicleSeat',
+  'NegateOperation',
   'ParticleEmitter',
   'SpecialMesh',
   'BlockMesh',
@@ -470,6 +648,7 @@ export function builtInMap(): MapData {
     name: 'Yerleşik Arena',
     parts,
     lights: [{ kind: 'point', position: [0, 10, 0], color: 0xfff0cc, brightness: 1.5, range: 40, angle: 90 }],
+    sounds: [],
     spawns: [{ position: [0, 1.5, 0], rotation: [...IDENTITY] }],
     lighting: defaultLighting(),
     warnings: ['Varsayılan harita yüklenemedi, yerleşik arena kullanılıyor.'],
@@ -483,6 +662,7 @@ export function emptyMap(name = 'Boş Harita'): MapData {
     name,
     parts: [],
     lights: [],
+    sounds: [],
     spawns: [{ position: [0, 4, 0], rotation: IDENTITY }],
     lighting: defaultLighting(),
     warnings: [],

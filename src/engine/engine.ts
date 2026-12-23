@@ -1,8 +1,6 @@
 import {
   Color,
-  DirectionalLight,
   Fog,
-  HemisphereLight,
   PerspectiveCamera,
   Scene,
   Vector2,
@@ -87,6 +85,7 @@ export class Engine {
     speed: 0,
   };
   private running = false;
+  private audioStarted = false;
   private rafId = 0;
   private accumulator = 0;
   private statsAccumulator = 0;
@@ -135,19 +134,9 @@ export class Engine {
 
     this.cameraController = new OrbitCamera(this.aspect);
     this.scene.background = new Color(0x9ec9f0);
-    const hemi = new HemisphereLight(0xffffff, 0x66708c, 1.1);
-    const dir = new DirectionalLight(0xffffff, 0.7);
-    dir.position.set(5, 10, 7);
-    dir.castShadow = this.quality.settings.shadows;
-    if (dir.castShadow) {
-      dir.shadow.mapSize.set(1024, 1024);
-      dir.shadow.camera.left = -10;
-      dir.shadow.camera.right = 10;
-      dir.shadow.camera.top = 10;
-      dir.shadow.camera.bottom = -10;
-      dir.shadow.bias = -0.0005;
-    }
-    this.scene.add(hemi, dir);
+    // No permanent lights here: buildMapScene->addLights owns the lighting.
+    // The old HemisphereLight + DirectionalLight pair was never removed, so it
+    // doubled every light once the map finished loading.
 
     this.input = new InputManager(this.renderer.domElement, {
       onZoom: (delta) => this.cameraController.zoom(delta),
@@ -174,6 +163,11 @@ export class Engine {
     this.resize = this.resize.bind(this);
     window.addEventListener('resize', this.resize);
     this.resize();
+
+    // Browsers block audio until the first gesture, so map sounds start then.
+    this.startAudio = this.startAudio.bind(this);
+    window.addEventListener('pointerdown', this.startAudio);
+    window.addEventListener('keydown', this.startAudio);
   }
 
   get aspect(): number {
@@ -227,11 +221,28 @@ export class Engine {
     this.lastStats.parts = this.mapScene.stats.parts;
   }
 
+  /** Plays the ambient sounds the map stores, once, after the first input. */
+  private startAudio(): void {
+    if (this.audioStarted) return;
+    this.audioStarted = true;
+    window.removeEventListener('pointerdown', this.startAudio);
+    window.removeEventListener('keydown', this.startAudio);
+    for (const sound of this.map.sounds.slice(0, 8)) {
+      const id = sound.soundId?.match(/(\d+)/);
+      if (!id) continue;
+      const audio = new Audio(`/api/roblox-asset?id=${id[1]}`);
+      audio.volume = Math.min(1, Math.max(0, sound.volume));
+      audio.loop = sound.looped;
+      void audio.play().catch(() => undefined);
+    }
+  }
+
   private applyEnvironment(): void {
     const lighting = this.map.lighting;
     const color = new Color(lighting.fogColor);
-    // A near-black fog colour would paint the sky and the far map black.
-    if (color.r + color.g + color.b < 0.25) color.set(0x9ec9f0);
+    // A near-black fog colour painted the sky and the whole far map black.
+    // Lift it toward daylight instead of replacing the night mood outright.
+    if (color.r + color.g + color.b < 0.25) color.lerp(new Color(0x9ec9f0), 0.55);
     this.scene.background = color;
     if (lighting.fogEnd > 0 && lighting.fogEnd < 20000) {
       this.scene.fog = new Fog(color, lighting.fogStart, lighting.fogEnd);
@@ -276,8 +287,15 @@ export class Engine {
         const dist = dx * dx + dz * dz;
         if (dist < bestDist) {
           bestDist = dist;
+          const pad = this.map.parts.find(
+            (p) =>
+              p.className === 'SpawnLocation' &&
+              p.position[0] === s.position[0] &&
+              p.position[2] === s.position[2],
+          );
+          const top = pad ? pad.size[1] / 2 : 0.5;
           spawn = {
-            position: new Vector3(s.position[0], s.position[1] + 4, s.position[2]),
+            position: new Vector3(s.position[0], s.position[1] + top + 3.8, s.position[2]),
             yaw: this.mapScene.spawn.yaw,
           };
         }
@@ -308,6 +326,11 @@ export class Engine {
     }
     this.avatarConfig = next;
     this.network.setProfile(this.playerName, next);
+  }
+
+  /** Plays an emote picked in the StarterGui Animations list. */
+  playAnimation(name: string): void {
+    this.rig.playAnimation(name);
   }
 
   setPlayerName(name: string): void {
@@ -488,6 +511,8 @@ export class Engine {
     this.running = false;
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.resize);
+    window.removeEventListener('pointerdown', this.startAudio);
+    window.removeEventListener('keydown', this.startAudio);
     this.input.dispose();
     this.network.closeConnection();
     for (const id of [...this.remotes.keys()]) this.removeRemote(id);

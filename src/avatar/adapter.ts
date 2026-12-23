@@ -86,21 +86,12 @@ export class RobloxAvatarAdapter implements AvatarAdapter {
     const clean = name.trim().slice(0, 20);
     if (!clean) return null;
 
-    let proxyError: Error | null = null;
     if (this.useProxy) {
-      try {
-        const config = await this.fromProxy(clean);
-        if (config) return config;
-      } catch (e) {
-        // Proxy missing or failed: try the direct API below.
-        proxyError = e as Error;
-      }
+      // The proxy is the only supported path on the live site. Falling back to
+      // roblox.com from the browser only produced CORS errors in the console.
+      return await this.fromProxy(clean);
     }
-    const direct = await this.fromDirectApi(clean);
-    if (direct) return direct;
-    // Keep the proxy reason so the UI can tell the user what actually failed.
-    if (proxyError) throw proxyError;
-    return null;
+    return await this.fromDirectApi(clean);
   }
 
   async fetchById(userId: number): Promise<AvatarConfig | null> {
@@ -223,7 +214,8 @@ function accessoryKind(type: string): AccessoryKind {
   if (lower.includes('face')) return 'face';
   if (lower.includes('hair')) return 'hair';
   if (lower.includes('back') || lower.includes('wing') || lower.includes('tail')) return 'back';
-  if (lower.includes('shoulder') || lower.includes('neck')) return 'shoulder';
+  if (lower.includes('neck') || lower.includes('necklace') || lower.includes('collar')) return 'neck';
+  if (lower.includes('shoulder')) return 'shoulder';
   return 'hat';
 }
 
@@ -246,6 +238,7 @@ function accessoriesFrom(list: RobloxAvatarResponse['accessories']): AccessoryCo
       face: { size: [1, 1, 1], offset: [0, 0, -0.8] },
       back: { size: [1, 1, 1], offset: [0, 0.5, 0.7] },
       shoulder: { size: [1, 1, 1], offset: [1, 0.6, -0.45] },
+      neck: { size: [1, 1, 1], offset: [0, 0.75, -0.5] },
     };
     const { size, offset } = layout[kind];
           const color = item.handleColor

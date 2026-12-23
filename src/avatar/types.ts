@@ -1,6 +1,6 @@
 export type BodyPart = 'head' | 'torso' | 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg';
 
-export type AccessoryKind = 'hat' | 'hair' | 'back' | 'shoulder' | 'face';
+export type AccessoryKind = 'hat' | 'hair' | 'back' | 'shoulder' | 'neck' | 'face';
 
 export type AccessoryShape = 'box' | 'sphere' | 'cylinder';
 
@@ -162,7 +162,7 @@ export function sanitizeAvatar(input: unknown): AvatarConfig {
 }
 
 function sanitizeAccessory(input: AccessoryConfig, index: number): AccessoryConfig {
-  const kinds: AccessoryKind[] = ['hat', 'hair', 'back', 'shoulder', 'face'];
+  const kinds: AccessoryKind[] = ['hat', 'hair', 'back', 'shoulder', 'neck', 'face'];
   const shapes: AccessoryShape[] = ['box', 'sphere', 'cylinder'];
   const vec = (v: unknown, fallback: [number, number, number]): [number, number, number] => {
     if (Array.isArray(v) && v.length >= 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n))) {

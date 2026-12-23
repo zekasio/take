@@ -74,7 +74,12 @@ function boot(): void {
         settings?.setMapName(label);
       },
       onDocument: (doc) => {
-        renderStarterGui(doc, app);
+        renderStarterGui(doc, app, {
+          onButton: (label) => {
+            // Animations list buttons start a real emote on the character.
+            engine.playAnimation(label);
+          },
+        });
       },
       onChat: (entry) => chat?.add(entry),
       onNetworkChange: () => {

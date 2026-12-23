@@ -1,4 +1,6 @@
 import {
+  BufferAttribute,
+  BufferGeometry,
   Color,
   DirectionalLight,
   Euler,
@@ -20,6 +22,7 @@ import {
 } from 'three';
 import type { DecalData, MapData, PartData, PartShape } from '../parser/map';
 import { createMaterial, unitGeometry } from './materials';
+import { parseRbxMesh } from '../avatar/rbx-mesh';
 import { downscaleTexture } from './textures';
 import { PhysicsWorld } from './physics';
 import type { QualitySettings } from './quality';
@@ -136,15 +139,21 @@ export function buildMapScene(map: MapData, settings: QualitySettings): MapScene
       colliders.push({ center: position.clone(), half: half.clone(), rotation: quaternion.clone() });
     }
 
+    // Fully invisible parts are triggers, hitboxes and barriers. Drawing them
+    // as 5% opaque ghost boxes was the "invisible walls all over the map" bug.
+    if (part.transparency >= 0.99) continue;
+
     const transparency = Math.round(part.transparency * 10) / 10;
+    // A SpecialMesh cylinder on a plain Part is a cylinder, not a box.
+    const shape: PartShape = part.mesh?.kind === 'cylinder' ? 'cylinder' : part.shape;
     const chunkX = Math.floor(part.position[0] / CHUNK_SIZE);
     const chunkY = Math.floor(part.position[1] / CHUNK_SIZE);
     const chunkZ = Math.floor(part.position[2] / CHUNK_SIZE);
-    const key = `${part.shape}|${part.material}|${transparency.toFixed(1)}|${chunkX},${chunkY},${chunkZ}`;
+    const key = `${shape}|${part.material}|${transparency.toFixed(1)}|${chunkX},${chunkY},${chunkZ}`;
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = {
-        shape: part.shape,
+        shape,
         material: part.material,
         transparency,
         matrices: [],
@@ -166,9 +175,13 @@ export function buildMapScene(map: MapData, settings: QualitySettings): MapScene
   for (const bucket of buckets.values()) {
     const geometry = unitGeometry(bucket.shape);
     const opacity = Math.max(0.05, 1 - bucket.transparency);
-    const material = createMaterial(bucket.material, 0xffffff, opacity, settings.simpleMaterials) as Material & {
-      needsUpdate: boolean;
-    };
+    const material = createMaterial(
+      bucket.material,
+      0xffffff,
+      opacity,
+      settings.simpleMaterials,
+      bucket.material === 'Neon' ? 0xffffff : 0,
+    ) as Material & { needsUpdate: boolean };
     const mesh = new InstancedMesh(geometry, material, bucket.matrices.length);
     mesh.name = `batch-${bucket.shape}`;
     mesh.castShadow = settings.shadows && bucket.transparency <= 0.01;
@@ -192,28 +205,69 @@ export function buildMapScene(map: MapData, settings: QualitySettings): MapScene
   const textureLoader = new TextureLoader();
   const textures: Texture[] = [];
 
+  // Every face decal is drawn, but each one is a draw call and a texture
+  // download. Cap the work so a 1700 decal map still runs on a phone.
+  const decalBudget = settings.simpleMaterials ? 350 : 900;
+  const textureBudget = { left: settings.simpleMaterials ? 60 : 150 };
+  let decalsDrawn = 0;
   for (const part of map.parts) {
-    if (!part.decal) continue;
-    const mesh = createDecalMesh(part, part.decal, textureLoader, textures);
-    world.add(mesh);
-    drawCalls++;
+    for (const decal of part.decals ?? []) {
+      if (decalsDrawn >= decalBudget) break;
+      decalsDrawn++;
+      const mesh = createDecalMesh(part, decal, textureLoader, textures, textureBudget);
+      world.add(mesh);
+      drawCalls++;
+    }
+    if (decalsDrawn >= decalBudget) break;
+    const face = part.surface ? createSurfaceMesh(part, part.surface, textureLoader, textures) : null;
+    if (face) {
+      world.add(face);
+      drawCalls++;
+    }
+  }
+
+  // Real Roblox meshes (MeshPart and SpecialMesh with a MeshId). Kept to a
+  // budget so a huge map cannot start hundreds of downloads at once.
+  const meshBudget = Math.min(160, settings.simpleMaterials ? 60 : 160);
+  let meshRequests = 0;
+  for (const part of map.parts) {
+    const md = part.mesh;
+    if (!md || !md.meshId) continue;
+    if (md.kind !== 'meshpart' && md.kind !== 'special') continue;
+    if (part.transparency >= 0.99) continue;
+    if (meshRequests >= meshBudget) break;
+    meshRequests++;
+    void loadPartMesh(part, world, textures, loaderFor(), settings);
+  }
+
+  function loaderFor(): TextureLoader {
+    return textureLoader;
   }
 
   const lightsGroup = new Group();
   const lights = [...map.lights].sort((a, b) => b.brightness - a.brightness).slice(0, settings.maxLights);
   for (const light of lights) {
     const color = new Color(light.color);
-    if (light.kind === 'spot') {
+    if (light.kind === 'spot' || light.kind === 'surface') {
+      // Three.js SpotLight.angle is a half angle in radians, while Roblox
+      // stores the full cone angle in degrees.
       const spot = new SpotLight(
         color,
         light.brightness * 2,
         light.range,
-        (light.angle * Math.PI) / 180,
+        Math.min(Math.PI / 2, Math.max(0.05, ((light.angle * Math.PI) / 180) / 2)),
         0.5,
         1.2,
       );
       spot.position.set(light.position[0], light.position[1], light.position[2]);
-      lightsGroup.add(spot);
+      const dir = faceDirection(light.face);
+      spot.target.position.set(
+        light.position[0] + dir.x,
+        light.position[1] + dir.y,
+        light.position[2] + dir.z,
+      );
+      // Every spot used to look at the world origin, so all 37 beams missed.
+      lightsGroup.add(spot, spot.target);
     } else {
       const point = new PointLight(color, light.brightness * 1.5, light.range, 1.5);
       point.position.set(light.position[0], light.position[1], light.position[2]);
@@ -226,13 +280,19 @@ export function buildMapScene(map: MapData, settings: QualitySettings): MapScene
   root.add(lightsGroup);
 
   const spawnPart = map.spawns[0]!;
+  const spawnSource = map.parts.find(
+    (p) => p.className === 'SpawnLocation' && p.position[1] === spawnPart.position[1],
+  );
   const spawnMatrix = new Matrix4().set(
     spawnPart.rotation[0]!, spawnPart.rotation[1]!, spawnPart.rotation[2]!, 0,
     spawnPart.rotation[3]!, spawnPart.rotation[4]!, spawnPart.rotation[5]!, 0,
     spawnPart.rotation[6]!, spawnPart.rotation[7]!, spawnPart.rotation[8]!, 0,
     0, 0, 0, 1,
   );
-  const spawnPos = new Vector3(spawnPart.position[0], spawnPart.position[1] + 4, spawnPart.position[2]);
+  // Stand on top of the spawn pad instead of a fixed +4 that dropped the
+  // player under the floor when the pad was thick or thin.
+  const spawnTop = spawnSource ? spawnSource.size[1] / 2 : 0.5;
+  const spawnPos = new Vector3(spawnPart.position[0], spawnPart.position[1] + spawnTop + 3.8, spawnPart.position[2]);
   const spawnQuat = new Quaternion().setFromRotationMatrix(spawnMatrix);
   const eulerY = new Vector3(0, 0, -1).applyQuaternion(spawnQuat);
   const spawnYaw = Math.atan2(-eulerY.x, -eulerY.z);
@@ -248,6 +308,20 @@ export function buildMapScene(map: MapData, settings: QualitySettings): MapScene
   const scene = new MapScene(root, stats, { position: spawnPos, yaw: spawnYaw }, instanceBuckets, colliders);
   for (const tex of textures) scene.addTexture(tex);
   return scene;
+}
+
+const FACE_DIRS: Record<number, [number, number, number]> = {
+  0: [1, 0, 0],
+  1: [0, 1, 0],
+  2: [0, 0, 1],
+  3: [-1, 0, 0],
+  4: [0, -1, 0],
+  5: [0, 0, -1],
+};
+
+function faceDirection(face: number | undefined): { x: number; y: number; z: number } {
+  const d = FACE_DIRS[face ?? 5] ?? FACE_DIRS[5]!;
+  return { x: d[0], y: d[1], z: d[2] };
 }
 
 function addLights(map: MapData, settings: QualitySettings, parent: Group): void {
@@ -298,6 +372,7 @@ function createDecalMesh(
   decal: DecalData,
   loader: TextureLoader,
   textures: Texture[],
+  budget: { left: number },
 ): Mesh {
   const material = new MeshBasicMaterial({
     color: new Color(decal.color),
@@ -338,7 +413,8 @@ function createDecalMesh(
   mesh.matrix.copy(partMatrix).multiply(localMatrix);
 
   const url = resolveTextureUrl(decal.texture);
-  if (url) {
+  if (url && budget.left > 0) {
+    budget.left--;
     loader.load(
       url,
       (texture) => {
@@ -354,6 +430,129 @@ function createDecalMesh(
         /* CORS blocked or missing asset: the flat tint stays. */
       },
     );
+  }
+  return mesh;
+}
+
+/** Loads a real mesh through the asset proxy and adds it to the world. */
+async function loadPartMesh(
+  part: PartData,
+  parent: Group,
+  textures: Texture[],
+  loader: TextureLoader,
+  settings: QualitySettings,
+): Promise<void> {
+  const md = part.mesh!;
+  const idMatch = md.meshId!.match(/(\d+)/);
+  if (!idMatch) return;
+  try {
+    const res = await fetch(`/api/roblox-asset?id=${idMatch[1]}`);
+    if (!res.ok) return;
+    const data = parseRbxMesh(await res.arrayBuffer());
+    if (!data) return;
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(data.positions, 3));
+    geometry.setAttribute('normal', new BufferAttribute(data.normals, 3));
+    geometry.setAttribute('uv', new BufferAttribute(data.uvs, 2));
+    geometry.setIndex(new BufferAttribute(data.indices, 1));
+    const material = createMaterial(
+      part.material,
+      0xffffff,
+      1 - part.transparency,
+      settings.simpleMaterials,
+      part.material === 'Neon' ? 0xffffff : 0,
+    ) as Material & { color: Color; map: Texture | null; needsUpdate: boolean };
+    material.color.set(part.color);
+    const mesh = new Mesh(geometry, material as unknown as Material);
+    mesh.name = `mesh-${part.name}`;
+    const scale =
+      md.kind === 'meshpart'
+        ? new Vector3(1, 1, 1)
+        : new Vector3(md.scale[0] || 1, md.scale[1] || 1, md.scale[2] || 1);
+    const partMatrix = new Matrix4().set(
+      part.rotation[0]!, part.rotation[1]!, part.rotation[2]!, part.position[0],
+      part.rotation[3]!, part.rotation[4]!, part.rotation[5]!, part.position[1],
+      part.rotation[6]!, part.rotation[7]!, part.rotation[8]!, part.position[2],
+      0, 0, 0, 1,
+    );
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.copy(partMatrix).multiply(new Matrix4().makeScale(scale.x, scale.y, scale.z));
+    parent.add(mesh);
+    if (md.textureId) {
+      const texMatch = md.textureId.match(/(\d+)/);
+      if (texMatch) {
+        loader.load(
+          `/api/roblox-asset?id=${texMatch[1]}`,
+          (texture) => {
+            const scaled = downscaleTexture(texture, 1024);
+            scaled.colorSpace = 'srgb';
+            material.map = scaled;
+            material.color.set(0xffffff);
+            material.needsUpdate = true;
+            textures.push(scaled);
+          },
+          undefined,
+          () => undefined,
+        );
+      }
+    }
+  } catch {
+    /* The instanced box stays as the fallback. */
+  }
+}
+
+/** SurfaceGui text/image painted on a part face. */
+function createSurfaceMesh(
+  part: PartData,
+  surface: NonNullable<PartData['surface']>,
+  loader: TextureLoader,
+  textures: Texture[],
+): Mesh | null {
+  const material = new MeshBasicMaterial({
+    color: new Color(surface.color),
+    transparent: true,
+    opacity: 1,
+    depthWrite: false,
+    side: 2,
+  });
+  const mesh = new Mesh(new PlaneGeometry(1, 1), material);
+  mesh.name = `surface-${part.name}`;
+  const face = DECAL_FACE_OFFSETS[surface.face];
+  const [nx, ny, nz] = face.normal;
+  const eps = 0.02;
+  const localPos = new Vector3(
+    (nx * part.size[0]) / 2 + nx * eps,
+    (ny * part.size[1]) / 2 + ny * eps,
+    (nz * part.size[2]) / 2 + nz * eps,
+  );
+  const localRot = new Quaternion().setFromEuler(new Euler(face.rotX, face.rotY, 0, 'XYZ'));
+  const side = surface.face === 'left' || surface.face === 'right' ? part.size[2] : part.size[0];
+  const faceScale = new Vector3(side, part.size[1], 1);
+  const partMatrix = new Matrix4().set(
+    part.rotation[0]!, part.rotation[1]!, part.rotation[2]!, part.position[0],
+    part.rotation[3]!, part.rotation[4]!, part.rotation[5]!, part.position[1],
+    part.rotation[6]!, part.rotation[7]!, part.rotation[8]!, part.position[2],
+    0, 0, 0, 1,
+  );
+  mesh.matrixAutoUpdate = false;
+  mesh.matrix.copy(partMatrix).multiply(new Matrix4().compose(localPos, localRot, faceScale));
+  if (surface.image) {
+    const url = resolveTextureUrl(surface.image);
+    if (url) {
+      loader.load(
+        url,
+        (texture) => {
+          const scaled = downscaleTexture(texture, 1024);
+          scaled.colorSpace = 'srgb';
+          material.map = scaled;
+          material.color.set(0xffffff);
+          material.needsUpdate = true;
+          textures.push(scaled);
+        },
+        undefined,
+        () => undefined,
+      );
+    }
   }
   return mesh;
 }
