@@ -75,7 +75,9 @@ export function createMaterial(
   return new MeshStandardMaterial({
     ...base,
     roughness: params.roughness,
-    metalness: params.metalness,
+    // There is no environment map, so a high metalness turns metal parts into
+    // black slabs. Keep them close to diffuse so the map stays lit.
+    metalness: Math.min(params.metalness, 0.25),
     emissive: new Color(emissive),
     emissiveIntensity: emissive ? 0.8 : 0,
   });
