@@ -203,6 +203,9 @@ export class Engine {
   private setMap(map: MapData, bytes: Uint8Array | null): void {
     this.map = map;
     this.mapBytes = bytes ? { name: map.source, bytes } : null;
+    // KeyframeSequences in the map replace the bundled walk/idle/jump files.
+    this.rig.setAnimationSources(map.animations ?? []);
+    for (const entry of this.remotes.values()) entry.rig.setAnimationSources(map.animations ?? []);
     this.rebuildMap();
     this.network.setSharedMap(map.name, bytes);
     this.hooks.onWarnings?.(map.warnings, map.name);
@@ -317,6 +320,7 @@ export class Engine {
       this.scene.remove(this.rig.group);
       this.rig.dispose();
       this.rig = new AvatarRig(next, { castShadow: this.quality.settings.shadows });
+      this.rig.setAnimationSources(this.map?.animations ?? []);
       this.rig.group.position.copy(position);
       this.rig.group.rotation.copy(rotation);
       this.scene.add(this.rig.group);
@@ -365,6 +369,7 @@ export class Engine {
       label: peer.name,
       castShadow: this.quality.settings.shadows,
     });
+    rig.setAnimationSources(this.map?.animations ?? []);
     rig.group.position.copy(this.mapScene?.spawn.position ?? new Vector3(0, 4, 0));
     this.scene.add(rig.group);
     this.remotes.set(peer.id, { rig, info: peer });

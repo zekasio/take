@@ -1,4 +1,5 @@
 import { readProp, type CFrameValue, type RbxDocument, type RbxNode } from './model';
+import { extractAnimationSequences, type AnimationData } from './animation';
 
 export type PartShape = 'box' | 'wedge' | 'cornerWedge' | 'truss' | 'cylinder' | 'sphere';
 
@@ -92,6 +93,8 @@ export interface MapData {
   sounds: SoundData[];
   spawns: SpawnData[];
   lighting: LightingData;
+  /** KeyframeSequences embedded in the map, ready to play on the rig. */
+  animations: AnimationData[];
   warnings: string[];
   bounds: { min: [number, number, number]; max: [number, number, number] };
   source: string;
@@ -397,6 +400,7 @@ export function documentToMap(doc: RbxDocument): MapData {
   let meshFallbacks = 0;
   let negates = 0;
   const sounds: SoundData[] = [];
+  const animations = extractAnimationSequences(doc);
 
   const updateBounds = (p: PartData): void => {
     const r = p.rotation;
@@ -539,6 +543,7 @@ export function documentToMap(doc: RbxDocument): MapData {
     sounds,
     spawns,
     lighting,
+    animations,
     warnings: uniqueWarnings,
     bounds,
     source: doc.source,
@@ -572,6 +577,9 @@ const SUPPORTED_TREE_CLASSES = new Set([
   'Humanoid',
   'Animation',
   'Animator',
+  'KeyframeSequence',
+  'Keyframe',
+  'Pose',
   'Attachment',
   'Motor6D',
   'Weld',
@@ -651,6 +659,7 @@ export function builtInMap(): MapData {
     sounds: [],
     spawns: [{ position: [0, 1.5, 0], rotation: [...IDENTITY] }],
     lighting: defaultLighting(),
+    animations: [],
     warnings: ['Varsayılan harita yüklenemedi, yerleşik arena kullanılıyor.'],
     bounds: { min: [-46, -2, -46], max: [46, 40, 46] },
     source: 'built-in.rbxlx',
@@ -665,6 +674,7 @@ export function emptyMap(name = 'Boş Harita'): MapData {
     sounds: [],
     spawns: [{ position: [0, 4, 0], rotation: IDENTITY }],
     lighting: defaultLighting(),
+    animations: [],
     warnings: [],
     bounds: { min: [-50, -5, -50], max: [50, 50, 50] },
     source: name,

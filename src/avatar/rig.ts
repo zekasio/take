@@ -25,6 +25,7 @@ import {
 } from 'three';
 import { parseRbxMesh } from './rbx-mesh';
 import { KeyframePlayer } from './keyframe-player';
+import type { AnimationData, JointTarget } from '../parser/animation';
 import type { AccessoryConfig, AvatarConfig, BodyPart } from './types';
 import { downscaleTexture } from '../engine/textures';
 
@@ -93,6 +94,12 @@ function applyCFrame(mesh: Mesh, cf: number[], inverse: boolean): void {
   mesh.quaternion.setFromRotationMatrix(m);
 }
 
+/** One joint pose the animation player applies to the rig. */
+export interface JointTransform {
+  rotation: Quaternion;
+  position?: Vector3;
+}
+
 export const RIG_HEIGHT = 5.25;
 export const RIG_HALF_WIDTH = 1.2;
 
@@ -117,6 +124,8 @@ export class AvatarRig {
   private readonly accessoryHolders: Group[] = [];
   private readonly textures: Texture[] = [];
   private readonly options: RigOptions;
+  /** Rest local position of every joint object, so a pose can be undone. */
+  private readonly restPositions = new Map<string, Vector3>();
   private label: Sprite | null = null;
   private currentPartKey = '';
   /** Real head bounds (in head-local space) once the head mesh is loaded. */
@@ -134,6 +143,8 @@ export class AvatarRig {
     this.build();
     this.apply(config);
     this.checkReady();
+    // Load all bundled animations once so a frame never waits on the network.
+    void this.keyframePlayer.preload();
   }
 
   private checkReady(): void {
@@ -182,12 +193,14 @@ export class AvatarRig {
       pivot.position.set(position[0], position[1], position[2]);
       this.group.add(pivot);
       this.pivots.set(part, pivot);
+      this.restPositions.set(part, pivot.position.clone());
       return pivot;
     };
 
     if (this.config.rig === 'R15') {
       const head = this.createHeadMesh([0, 4.9 * sc.h, 0], sc.head);
       this.parts.set('head', head);
+      this.restPositions.set('head', head.position.clone());
       // One shared torso pivot: rotating upper and lower torso on their own
       // centres tore the body in half during animation.
       const torsoPivot = makePivot('torso', [0, 3.25 * sc.h, 0]);
@@ -214,6 +227,7 @@ export class AvatarRig {
       this.parts.set('head', head);
       const torso = make('torso', 'torso', [2 * sc.w, 2 * sc.h, 1 * sc.d], [0, 3 * sc.h, 0]);
       this.parts.set('torso', torso);
+      this.restPositions.set('torso', torso.position.clone());
 
       for (const part of ['leftArm', 'rightArm', 'leftLeg', 'rightLeg'] as const) {
         const data = R6[part];
@@ -359,7 +373,10 @@ export class AvatarRig {
     const head = this.parts.get('head');
     // Seat the head on the torso using the real mesh bounds instead of a
     // fixed multiplier, so a scaled head neither sinks in nor floats.
-    if (head) head.position.y = this.torsoTopY() - this.headBox.min.y;
+    if (head) {
+      head.position.y = this.torsoTopY() - this.headBox.min.y;
+      this.restPositions.set('head', head.position.clone());
+    }
     const face = head?.children.find((c) => c.name === 'face') as Mesh | undefined;
     if (face) {
       const width = this.headBox.max.x - this.headBox.min.x || 1.25;
@@ -929,35 +946,61 @@ export class AvatarRig {
     }
   }
 
-  private readonly keyframePlayer = new KeyframePlayer();
+  readonly keyframePlayer = new KeyframePlayer();
 
-  setJointRotation(joint: string, q: Quaternion): void {
-    const setRot = (obj: Object3D | undefined): void => {
-      if (obj) obj.quaternion.copy(q);
-    };
-    switch (joint) {
-      case 'Head':
-        setRot(this.parts.get('head'));
-        break;
-      case 'Torso':
-        if (this.config.rig === 'R15') setRot(this.pivots.get('torso'));
-        else setRot(this.parts.get('torso'));
-        break;
-      case 'Left Arm':
-        setRot(this.pivots.get('leftArm'));
-        break;
-      case 'Right Arm':
-        setRot(this.pivots.get('rightArm'));
-        break;
-      case 'Left Leg':
-        setRot(this.pivots.get('leftLeg'));
-        break;
-      case 'Right Leg':
-        setRot(this.pivots.get('rightLeg'));
-        break;
-      default:
-        break;
+  /** KeyframeSequences that came from the loaded map replace the bundled ones. */
+  setAnimationSources(list: AnimationData[]): void {
+    this.keyframePlayer.setSources(list);
+  }
+
+  private torsoObject(): Object3D | undefined {
+    return this.config.rig === 'R15' ? this.pivots.get('torso') : this.parts.get('torso');
+  }
+
+  /**
+   * Applies a whole animation frame at once.
+   *
+   * In Roblox the arms, head and legs are welded to the Torso, so a Torso
+   * rotation carries them with it. Here they are siblings of the torso, so the
+   * torso rotation is composed into every joint and each joint is moved around
+   * the torso centre. Without this the torso turned on its own and the body
+   * came apart at the waist and shoulders.
+   */
+  applyPose(pose: Map<JointTarget, JointTransform>): void {
+    const torsoPose = pose.get('Torso');
+    const torsoQ = torsoPose?.rotation ?? new Quaternion();
+    const shift = torsoPose?.position ?? new Vector3();
+    const torsoRest = this.restPositions.get('torso');
+    const torso = this.torsoObject();
+    if (torso && torsoRest) {
+      torso.quaternion.copy(torsoQ);
+      torso.position.copy(torsoRest).add(shift);
     }
+    const center = (torsoRest ?? new Vector3()).clone().add(shift);
+
+    const place = (key: string, obj: Object3D | undefined, target: JointTarget): void => {
+      const rest = this.restPositions.get(key);
+      if (!obj) return;
+      if (rest && torsoRest) {
+        obj.position.copy(rest).sub(torsoRest).applyQuaternion(torsoQ).add(center);
+      }
+      const joint = pose.get(target);
+      obj.quaternion.copy(torsoQ);
+      if (joint) {
+        obj.quaternion.multiply(joint.rotation);
+        if (joint.position) obj.position.add(joint.position.clone().applyQuaternion(torsoQ));
+      }
+    };
+
+    place('head', this.parts.get('head'), 'Head');
+    place('leftArm', this.pivots.get('leftArm'), 'Left Arm');
+    place('rightArm', this.pivots.get('rightArm'), 'Right Arm');
+    place('leftLeg', this.pivots.get('leftLeg'), 'Left Leg');
+    place('rightLeg', this.pivots.get('rightLeg'), 'Right Leg');
+  }
+
+  clearPose(): void {
+    this.resetPose();
   }
 
   private emote: { name: string; time: number; duration: number } | null = null;
@@ -1003,13 +1046,29 @@ export class AvatarRig {
 
   update(dt: number, speed: number, grounded: boolean, verticalVelocity: number, sitting = false): void {
     if (this.updateEmote(dt)) return;
-    void this.keyframePlayer.update(this, dt, speed, grounded, verticalVelocity, sitting);
+    if (this.options.animations === false || !this.config.animations) {
+      this.resetPose();
+      return;
+    }
+    this.keyframePlayer.update(this, dt, speed, grounded, verticalVelocity, sitting);
   }
 
   resetPose(): void {
     this.emote = null;
-    for (const pivot of this.pivots.values()) pivot.rotation.set(0, 0, 0);
-    this.parts.get('head')?.rotation.set(0, 0, 0);
+    const objects: Array<[string, Object3D | undefined]> = [
+      ['torso', this.torsoObject()],
+      ['head', this.parts.get('head')],
+      ['leftArm', this.pivots.get('leftArm')],
+      ['rightArm', this.pivots.get('rightArm')],
+      ['leftLeg', this.pivots.get('leftLeg')],
+      ['rightLeg', this.pivots.get('rightLeg')],
+    ];
+    for (const [key, obj] of objects) {
+      if (!obj) continue;
+      obj.quaternion.identity();
+      const rest = this.restPositions.get(key);
+      if (rest) obj.position.copy(rest);
+    }
   }
 
   dispose(): void {

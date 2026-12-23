@@ -1,22 +1,14 @@
-import { Matrix4, Quaternion } from 'three';
-import type { AvatarRig } from './rig';
+import { Matrix4, Quaternion, Vector3 } from 'three';
+import type { AvatarRig, JointTransform } from './rig';
+import {
+  applyEasing,
+  type AnimationData,
+  type AnimationKeyframe,
+  type AnimationPose,
+  type JointTarget,
+} from '../parser/animation';
 
-interface Pose {
-  joint: string;
-  cframe: number[];
-}
-
-interface Keyframe {
-  time: number;
-  poses: Pose[];
-}
-
-interface AnimationData {
-  name: string;
-  loop: boolean;
-  priority: string;
-  keyframes: Keyframe[];
-}
+export type { AnimationData } from '../parser/animation';
 
 const ANIM_FILES: Record<string, string> = {
   idle: '/animations/idle.json',
@@ -27,20 +19,54 @@ const ANIM_FILES: Record<string, string> = {
   sit: '/animations/sit.json',
 };
 
+const JOINTS: JointTarget[] = [
+  'HumanoidRootPart',
+  'Torso',
+  'Head',
+  'Left Arm',
+  'Right Arm',
+  'Left Leg',
+  'Right Leg',
+];
+
 const cache = new Map<string, AnimationData | null>();
 const loading = new Map<string, Promise<AnimationData | null>>();
 
-async function loadAnim(name: string): Promise<AnimationData | null> {
+function normalizeKeyframe(raw: AnimationKeyframe): AnimationKeyframe {
+  // Older /animations/*.json only had joint + cframe.
+  return {
+    time: raw.time,
+    poses: (raw.poses ?? []).map((pose) => ({
+      joint: pose.joint,
+      target: (pose.target ?? pose.joint) as JointTarget,
+      cframe: pose.cframe,
+      easing: pose.easing ?? 0,
+      easingDirection: pose.easingDirection ?? 1,
+      weight: pose.weight ?? 1,
+    })),
+  };
+}
+
+function normalizeAnimation(raw: AnimationData): AnimationData {
+  const keyframes = (raw.keyframes ?? [])
+    .map(normalizeKeyframe)
+    .sort((a, b) => a.time - b.time);
+  return { ...raw, loop: !!raw.loop, keyframes };
+}
+
+function loadAnim(name: string): Promise<AnimationData | null> {
   const file = ANIM_FILES[name];
-  if (!file) return null;
-  if (cache.has(name)) return cache.get(name)!;
-  if (loading.has(name)) return loading.get(name)!;
+  if (!file) return Promise.resolve(null);
+  if (cache.has(name)) return Promise.resolve(cache.get(name)!);
+  const existing = loading.get(name);
+  if (existing) return existing;
   const p = fetch(file)
     .then((r) => (r.ok ? r.json() : null))
     .then((d) => {
-      cache.set(name, d as AnimationData | null);
+      const anim = d ? normalizeAnimation(d as AnimationData) : null;
+      cache.set(name, anim);
       loading.delete(name);
-      return d as AnimationData | null;
+      return anim;
     })
     .catch(() => {
       cache.set(name, null);
@@ -51,126 +77,196 @@ async function loadAnim(name: string): Promise<AnimationData | null> {
   return p;
 }
 
-function qFromCFrame(cf: number[]): Quaternion {
-  // Roblox is left-handed (Z forward). Three.js is right-handed (Z toward viewer),
-  // and the avatar faces -Z. Flip the Z axis of the rotation so joints do not
-  // invert during animation.
-  const mat = new Matrix4().set(
-    cf[0], cf[1], -cf[2], 0,
-    cf[3], cf[4], -cf[5], 0,
-    -cf[6], -cf[7], cf[8], 0,
+/**
+ * Roblox CFrame rotation -> three.js quaternion.
+ *
+ * Roblox is right-handed with X right, Y up and Z back. The avatar faces -Z in
+ * three.js, so the axes already agree: a direct copy is correct. The old code
+ * also flipped Z, which is a mirror. It left every pose rotating the wrong
+ * way — arms and legs swung forward when they should swing back.
+ */
+export function cframeToQuaternion(cf: number[]): Quaternion {
+  const get = (i: number): number => Number(cf[i] ?? 0);
+  const m = new Matrix4().set(
+    get(0), get(1), get(2), 0,
+    get(3), get(4), get(5), 0,
+    get(6), get(7), get(8), 0,
     0, 0, 0, 1,
   );
-  const q = new Quaternion();
-  q.setFromRotationMatrix(mat);
-  return q;
+  const q = new Quaternion().setFromRotationMatrix(m);
+  return q.normalize();
 }
 
-function findPose(kf: Keyframe, joint: string): Pose | null {
-  return kf.poses.find((p) => p.joint === joint) ?? null;
+export function cframeToPosition(cf: number[]): Vector3 {
+  return new Vector3(Number(cf[9] ?? 0), Number(cf[10] ?? 0), Number(cf[11] ?? 0));
 }
 
-const IDENTITY_Q = new Quaternion();
+const IDENTITY = new Quaternion();
+
+function poseFor(keyframe: AnimationKeyframe, joint: JointTarget): AnimationPose | null {
+  for (const pose of keyframe.poses) {
+    if (pose.target === joint) return pose;
+  }
+  return null;
+}
+
+/** Index of the keyframe at or before `time`, plus the local 0..1 weight. */
+export function segmentAt(keyframes: AnimationKeyframe[], time: number): { a: number; b: number; f: number } {
+  if (keyframes.length <= 1) return { a: 0, b: 0, f: 0 };
+  const first = keyframes[0]!.time;
+  const t = time + first;
+  let a = 0;
+  for (let i = 0; i < keyframes.length - 1; i++) {
+    if (t >= keyframes[i]!.time && t < keyframes[i + 1]!.time) {
+      a = i;
+      break;
+    }
+    a = i;
+  }
+  const b = Math.min(a + 1, keyframes.length - 1);
+  const span = keyframes[b]!.time - keyframes[a]!.time;
+  const f = span > 0 ? Math.min(1, Math.max(0, (t - keyframes[a]!.time) / span)) : 0;
+  return { a, b, f };
+}
+
+/**
+ * One animation pose at `time` (seconds from the first keyframe).
+ * Exported so a test can check the real Roblox data without a renderer.
+ */
+export function samplePose(anim: AnimationData, time: number): Map<JointTarget, JointTransform> {
+  const out = new Map<JointTarget, JointTransform>();
+  const keyframes = anim.keyframes;
+  if (keyframes.length === 0) return out;
+  const { a, b, f } = segmentAt(keyframes, time);
+  const kfA = keyframes[a]!;
+  const kfB = keyframes[b]!;
+  for (const joint of JOINTS) {
+    const poseA = poseFor(kfA, joint);
+    const poseB = poseFor(kfB, joint);
+    if (!poseA && !poseB) continue;
+    let rotation: Quaternion;
+    let position: Vector3;
+    if (poseA && poseB) {
+      // Roblox eases the segment with the style of the pose being reached.
+      const w = applyEasing(poseB.easing, poseB.easingDirection, f);
+      const qa = cframeToQuaternion(poseA.cframe);
+      const qb = cframeToQuaternion(poseB.cframe);
+      rotation = new Quaternion().slerpQuaternions(qa, qb, w);
+      const pa = cframeToPosition(poseA.cframe);
+      const pb = cframeToPosition(poseB.cframe);
+      position = pa.lerp(pb, w);
+    } else {
+      const single = (poseA ?? poseB)!;
+      rotation = cframeToQuaternion(single.cframe);
+      position = cframeToPosition(single.cframe);
+    }
+    out.set(joint, { rotation, position });
+  }
+  return out;
+}
+
+export function duration(anim: AnimationData): number {
+  const kfs = anim.keyframes;
+  if (kfs.length < 2) return 0;
+  return Math.max(0.001, kfs[kfs.length - 1]!.time - kfs[0]!.time);
+}
+
+export function stateFromName(name: string): string | null {
+  const lower = name.toLowerCase();
+  if (/\bsit\b|sitting/.test(lower)) return 'sit';
+  if (/idle|stand/.test(lower)) return 'idle';
+  if (/run|sprint/.test(lower)) return 'run';
+  if (/walk/.test(lower)) return 'walk';
+  if (/jump/.test(lower)) return 'jump';
+  if (/fall|freefall/.test(lower)) return 'fall';
+  return null;
+}
 
 export class KeyframePlayer {
-  isReady(): boolean { return this.anim !== null; }
   private currentName = 'idle';
   private currentTime = 0;
-  private anim: AnimationData | null = null;
+  /** Animations that came from the loaded map, by state name. */
+  private readonly sources = new Map<string, AnimationData>();
+
+  isReady(): boolean {
+    return cache.get(this.currentName) !== null && cache.has(this.currentName);
+  }
+
+  /** Map KeyframeSequences override the bundled files by their name. */
+  setSources(list: AnimationData[]): void {
+    this.sources.clear();
+    for (const animation of list) {
+      const state = stateFromName(animation.name);
+      if (!state) continue;
+      // Maps often hold a short "Sit" emote that only turns the Head. It must
+      // not replace the real sitting pose that bends the whole body.
+      const poses = animation.keyframes[0]?.poses.length ?? 0;
+      if (poses < 3) continue;
+      if (!this.sources.has(state)) this.sources.set(state, animation);
+    }
+    this.currentName = '';
+    this.currentTime = 0;
+  }
+
+  /** Loads every state once so update() never has to wait. */
+  async preload(): Promise<void> {
+    await Promise.all(Object.keys(ANIM_FILES).map((name) => loadAnim(name)));
+  }
+
+  private animFor(state: string): AnimationData | null {
+    const fromMap = this.sources.get(state);
+    if (fromMap && fromMap.keyframes.length > 0) return fromMap;
+    if (!cache.has(state)) {
+      void loadAnim(state);
+      return null;
+    }
+    return cache.get(state) ?? null;
+  }
 
   private stateFromInputs(speed: number, grounded: boolean, vv: number, sitting: boolean): string {
     if (sitting) return 'sit';
-    if (!grounded) {
-      if (vv < -0.5) return 'fall';
-      return 'jump';
-    }
+    if (!grounded) return vv < -0.5 ? 'fall' : 'jump';
     const s = Math.abs(speed);
     if (s < 0.1) return 'idle';
     if (s < 6) return 'walk';
     return 'run';
   }
 
-  async update(rig: AvatarRig, dt: number, speed: number, grounded: boolean, vv: number, sitting: boolean): Promise<void> {
+  reset(): void {
+    this.currentName = '';
+    this.currentTime = 0;
+  }
+
+  update(rig: AvatarRig, dt: number, speed: number, grounded: boolean, vv: number, sitting: boolean): void {
     dt = Math.min(0.05, Math.max(0, dt));
     const desired = this.stateFromInputs(speed, grounded, vv, sitting);
     if (desired !== this.currentName) {
       this.currentName = desired;
       this.currentTime = 0;
-      this.anim = cache.get(desired) ?? null;
-      if (!this.anim) {
-        const d = await loadAnim(desired);
-        if (this.currentName === desired) this.anim = d;
-      }
     }
-    if (!this.anim) {
-      this.anim = cache.get(this.currentName) ?? null;
-      if (!this.anim) {
-        const d = await loadAnim(this.currentName);
-        if (this.currentName === this.currentName) this.anim = d;
-        if (!this.anim) return;
-      }
+    const anim = this.animFor(desired);
+    if (!anim || anim.keyframes.length === 0) {
+      // Do not freeze on the last frame of a missing animation.
+      rig.clearPose();
+      return;
     }
 
-    const kfs = this.anim.keyframes;
-    if (!kfs || kfs.length === 0) return;
-
-    const duration = Math.max(0.001, kfs[kfs.length - 1].time - kfs[0].time);
-    const speedMul = this.currentName === 'walk' ? Math.max(0.5, Math.min(2, Math.abs(speed) / 4)) : 1;
+    // Only walking is retimed to match the ground speed; the rest plays at 1x.
+    const speedMul =
+      desired === 'walk' || desired === 'run' ? Math.max(0.6, Math.min(1.8, Math.abs(speed) / 8)) : 1;
     this.currentTime += dt * speedMul;
 
+    const total = duration(anim);
     let u = this.currentTime;
-    if (this.anim.loop) {
-      u = u % duration;
-      if (u < 0) u += duration;
+    if (anim.loop && total > 0) {
+      u = u % total;
+      if (u < 0) u += total;
     } else {
-      u = Math.min(u, duration);
-    }
-    const rel = kfs.map((k) => k.time - kfs[0].time);
-    const lastRel = rel[rel.length - 1];
-
-    let kfA: Keyframe;
-    let kfB: Keyframe;
-    let f = 0;
-    if (this.anim.loop && u >= lastRel) {
-      // wrap segment: last -> first (smooth slerp across boundary)
-      kfA = kfs[kfs.length - 1];
-      kfB = kfs[0];
-      const span = duration - lastRel;
-      f = span > 0 ? Math.max(0, Math.min(1, (u - lastRel) / span)) : 0;
-    } else {
-      let idx = 0;
-      for (let k = 0; k < kfs.length - 1; k++) {
-        if (u >= rel[k] && u < rel[k + 1]) { idx = k; break; }
-        if (u >= rel[kfs.length - 1]) idx = kfs.length - 2;
-      }
-      if (u >= rel[kfs.length - 1]) {
-        idx = kfs.length - 2;
-        f = 1;
-      } else {
-        const span = rel[idx + 1] - rel[idx];
-        f = span > 0 ? Math.max(0, Math.min(1, (u - rel[idx]) / span)) : 0;
-      }
-      kfA = kfs[idx];
-      kfB = kfs[Math.min(idx + 1, kfs.length - 1)];
+      u = Math.min(u, total);
     }
 
-    const joints = ['HumanoidRootPart', 'Torso', 'Head', 'Left Arm', 'Right Arm', 'Left Leg', 'Right Leg'];
-    for (const joint of joints) {
-      const poseA = findPose(kfA, joint);
-      const poseB = findPose(kfB, joint);
-      let q: Quaternion;
-      if (poseA && poseB) {
-        const qa = qFromCFrame(poseA.cframe);
-        const qb = qFromCFrame(poseB.cframe);
-        q = new Quaternion().slerpQuaternions(qa, qb, f);
-      } else if (poseA) {
-        q = qFromCFrame(poseA.cframe);
-      } else if (poseB) {
-        q = qFromCFrame(poseB.cframe);
-      } else {
-        q = IDENTITY_Q.clone();
-      }
-      rig.setJointRotation(joint, q);
-    }
+    rig.applyPose(samplePose(anim, u));
   }
 }
+
+export { IDENTITY as IDENTITY_Q };

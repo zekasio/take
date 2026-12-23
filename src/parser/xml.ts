@@ -120,26 +120,37 @@ function parseNumberList(text: string): number[] {
     .filter((n) => Number.isFinite(n));
 }
 
-function parseCfrane(text: string): CFrameValue {
-  const nums = parseNumberList(text);
-  while (nums.length < 12) nums.push(0);
-  const position: [number, number, number] = [nums[0]!, nums[1]!, nums[2]!];
-  let rotation: number[];
-  if (nums.length >= 12) {
-    rotation = nums.slice(3, 12);
-  } else {
-    rotation = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-  }
+function parseCfrane(nums: number[]): CFrameValue {
+  // Position first, then the nine rotation values, row major.
+  const position: [number, number, number] = [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0];
+  const rotation = nums.length >= 12 ? nums.slice(3, 12) : [1, 0, 0, 0, 1, 0, 0, 0, 1];
   return { position, rotation };
 }
 
-function parseColor(text: string): [number, number, number] {
-  const nums = parseNumberList(text);
+/**
+ * Values of a property, whether the writer put them in the text
+ * (`1, 2, 3`) or in child tags (`<X>1</X><Y>2</Y>...`). Roblox Studio and
+ * Lune use child tags, so reading only the text left every part at the origin
+ * and every animation pose at zero rotation.
+ */
+function propNumbers(prop?: XmlNode): number[] {
+  if (!prop) return [];
+  const inline = parseNumberList(prop.text);
+  if (inline.length > 0) return inline;
+  const out: number[] = [];
+  for (const child of prop.children) {
+    out.push(...parseNumberList(child.text));
+  }
+  return out;
+}
+
+function parseColor(nums: number[]): [number, number, number] {
   if (nums.length === 1) {
     // Color3uint8 packed integer form used by some .rbxlx writers.
     const packed = Math.max(0, Math.floor(nums[0]!));
     return [((packed >> 16) & 0xff) / 255, ((packed >> 8) & 0xff) / 255, (packed & 0xff) / 255];
   }
+  if (nums.length === 0) return [0, 0, 0];
   const [a = 0, b = 0, c = 0] = nums;
   const normalized = nums.length >= 3 && a <= 1 && b <= 1 && c <= 1;
   if (normalized) return [a, b, c];
@@ -159,8 +170,8 @@ const COLOR_NAME_TO_INDEX: Record<string, number> = {
   'Dark stone grey': 199,
 };
 
-function parseProperty(tag: string, text: string): unknown {
-  const t = text.trim();
+function parseProperty(tag: string, prop: XmlNode): unknown {
+  const t = prop.text.trim();
   switch (tag) {
     case 'bool':
       return t === 'true' || t === '1';
@@ -176,22 +187,42 @@ function parseProperty(tag: string, text: string): unknown {
     case 'ProtectedString':
     case 'Content':
     case 'BinaryString':
-      return decodeEntities(text);
+      return decodeEntities(prop.text);
     case 'Vector3':
     case 'Vector2':
-      return parseNumberList(t);
+    case 'Vector2int16':
+    case 'Vector3int16': {
+      const nums = propNumbers(prop);
+      return tag.startsWith('Vector2') ? nums.slice(0, 2) : nums.slice(0, 3);
+    }
     case 'Color3':
     case 'Color3uint8':
-      return parseColor(t);
+      return parseColor(propNumbers(prop));
     case 'CoordinateFrame':
-      return parseCfrane(t);
+      return parseCfrane(propNumbers(prop));
     case 'BrickColor': {
-      const idx = COLOR_NAME_TO_INDEX[t] ?? 194;
-      return idx;
+      const numeric = Number(t);
+      if (Number.isFinite(numeric) && numeric > 0) return numeric;
+      return COLOR_NAME_TO_INDEX[t] ?? 194;
     }
     case 'NumberRange': {
-      const nums = parseNumberList(t);
+      const nums = propNumbers(prop);
       return [nums[0] ?? 0, nums[1] ?? nums[0] ?? 0];
+    }
+    case 'UDim2': {
+      const nums = propNumbers(prop);
+      return {
+        x: { scale: nums[0] ?? 0, offset: nums[1] ?? 0 },
+        y: { scale: nums[2] ?? 0, offset: nums[3] ?? 0 },
+      };
+    }
+    case 'UDim': {
+      const nums = propNumbers(prop);
+      return { scale: nums[0] ?? 0, offset: nums[1] ?? 0 };
+    }
+    case 'Rect': {
+      const nums = propNumbers(prop);
+      return { min: [nums[0] ?? 0, nums[1] ?? 0], max: [nums[2] ?? 0, nums[3] ?? 0] };
     }
     default:
       return t;
@@ -212,7 +243,7 @@ export function xmlToDocument(xml: XmlNode, sourceName = 'map.rbxlx'): RbxDocume
         const name = prop.attrs.name;
         if (!name) continue;
         try {
-          node.props[name] = parseProperty(prop.name, prop.text);
+          node.props[name] = parseProperty(prop.name, prop);
           if (prop.name === 'BrickColor' && typeof node.props[name] === 'number') {
             const idx = node.props[name] as number;
             node.props[name] = BRICK_INDEX_TABLE(idx);
