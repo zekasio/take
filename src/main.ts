@@ -200,9 +200,8 @@ function boot(): void {
     }
   });
 
-  if (import.meta.env.DEV) {
-    (window as unknown as { __engine: Engine }).__engine = engine;
-  }
+  // Debug handle: the console and support screenshots can read map and player state.
+  (window as unknown as { __engine: Engine }).__engine = engine;
 
   void engine.init();
 }
