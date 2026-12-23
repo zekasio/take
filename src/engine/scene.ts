@@ -180,7 +180,9 @@ export function buildMapScene(map: MapData, settings: QualitySettings): MapScene
       0xffffff,
       opacity,
       settings.simpleMaterials,
-      bucket.material === 'Neon' ? 0xffffff : 0,
+      // An instanced bucket has one emissive for many instance colours, so a
+      // white glow would wash every neon part white. Keep the diffuse colour.
+      0,
     ) as Material & { needsUpdate: boolean };
     const mesh = new InstancedMesh(geometry, material, bucket.matrices.length);
     mesh.name = `batch-${bucket.shape}`;
@@ -460,15 +462,27 @@ async function loadPartMesh(
       0xffffff,
       1 - part.transparency,
       settings.simpleMaterials,
-      part.material === 'Neon' ? 0xffffff : 0,
+      part.material === 'Neon' ? part.color : 0,
     ) as Material & { color: Color; map: Texture | null; needsUpdate: boolean };
     material.color.set(part.color);
     const mesh = new Mesh(geometry, material as unknown as Material);
     mesh.name = `mesh-${part.name}`;
+    geometry.computeBoundingBox();
+    const box = geometry.boundingBox;
+    const span = box ? new Vector3().subVectors(box.max, box.min) : new Vector3(1, 1, 1);
+    const center = box ? box.getCenter(new Vector3()) : new Vector3();
+    // Roblox fits a MeshPart's mesh into its Size (a resized MeshPart is
+    // stretched). Using the raw vertex scale left 200 stud meshes enclosing
+    // the camera and covering the screen.
     const scale =
       md.kind === 'meshpart'
-        ? new Vector3(1, 1, 1)
+        ? new Vector3(
+            part.size[0] / (span.x || part.size[0]),
+            part.size[1] / (span.y || part.size[1]),
+            part.size[2] / (span.z || part.size[2]),
+          )
         : new Vector3(md.scale[0] || 1, md.scale[1] || 1, md.scale[2] || 1);
+    const offset = md.kind === 'meshpart' ? center : new Vector3();
     const partMatrix = new Matrix4().set(
       part.rotation[0]!, part.rotation[1]!, part.rotation[2]!, part.position[0],
       part.rotation[3]!, part.rotation[4]!, part.rotation[5]!, part.position[1],
@@ -476,7 +490,10 @@ async function loadPartMesh(
       0, 0, 0, 1,
     );
     mesh.matrixAutoUpdate = false;
-    mesh.matrix.copy(partMatrix).multiply(new Matrix4().makeScale(scale.x, scale.y, scale.z));
+    mesh.matrix
+      .copy(partMatrix)
+      .multiply(new Matrix4().makeTranslation(-offset.x, -offset.y, -offset.z))
+      .multiply(new Matrix4().makeScale(scale.x, scale.y, scale.z));
     parent.add(mesh);
     if (md.textureId) {
       const texMatch = md.textureId.match(/(\d+)/);
