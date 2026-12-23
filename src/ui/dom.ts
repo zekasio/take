@@ -32,22 +32,40 @@ export function labeled(labelText: string, control: HTMLElement): HTMLLabelEleme
 export class Toaster {
   private readonly root: HTMLElement;
   private readonly shown = new Set<string>();
+  private readonly live: HTMLElement[] = [];
+  /** Screens stay readable: only this many messages are visible at once. */
+  private readonly maxVisible = 3;
 
   constructor(parent: HTMLElement) {
     this.root = h('div', 'toast-stack');
     parent.appendChild(this.root);
   }
 
+  private dismiss(toast: HTMLElement): void {
+    const index = this.live.indexOf(toast);
+    if (index >= 0) this.live.splice(index, 1);
+    this.shown.delete(toast.dataset.key ?? '');
+    toast.classList.add('toast-out');
+    setTimeout(() => toast.remove(), 250);
+  }
+
   show(text: string, kind: 'info' | 'warn' | 'error' = 'info', timeout = 4200): void {
     const key = `${kind}:${text}`;
     if (this.shown.has(key)) return;
     this.shown.add(key);
+    // Drop the oldest toast instead of stacking over the whole screen.
+    while (this.live.length >= this.maxVisible) {
+      const oldest = this.live[0];
+      if (!oldest) break;
+      this.dismiss(oldest);
+    }
     const toast = h('div', `toast toast-${kind}`, text);
+    toast.dataset.key = key;
     this.root.appendChild(toast);
+    this.live.push(toast);
     setTimeout(() => {
-      toast.classList.add('toast-out');
-      this.shown.delete(key);
-      setTimeout(() => toast.remove(), 250);
+      if (!toast.isConnected) return;
+      this.dismiss(toast);
     }, timeout);
   }
 }

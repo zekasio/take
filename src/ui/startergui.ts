@@ -215,7 +215,10 @@ export function renderStarterGui(
     layer.style.inset = '0';
     layer.style.overflow = 'hidden';
     layer.style.pointerEvents = 'none';
-    layer.style.zIndex = String(Number((sg.props as any).DisplayOrder ?? 0) + 10);
+    // Clamp the order: a map GUI must never cover the app's own controls.
+    const order = Number((sg.props as any).DisplayOrder ?? 0);
+    const safeOrder = Number.isFinite(order) ? Math.max(0, Math.min(20, order)) : 0;
+    layer.style.zIndex = String(50 + safeOrder);
     // Disabled screens stay in the DOM so scripts can enable them later.
     if ((sg.props as any).Enabled === false) layer.style.display = 'none';
     container.appendChild(layer);
@@ -430,6 +433,9 @@ function makeResponsive(layer: HTMLElement): void {
   const bounds = layer.getBoundingClientRect();
   if (bounds.width <= 0 || bounds.height <= 0) return;
   const narrow = bounds.width < 700;
+  // Touch controls own the bottom strip. Map panels shrink to stay above it.
+  const touch = document.body.classList.contains('is-touch');
+  const controlBand = touch ? (bounds.width < 720 ? 190 : 165) : 0;
 
   // Screen-percentage panels become too small to read on a phone.
   if (narrow) {
@@ -462,6 +468,15 @@ function makeResponsive(layer: HTMLElement): void {
       if (rect.bottom > bounds.bottom) {
         el.style.maxHeight = `${Math.max(16, Math.round(rect.height - (rect.bottom - bounds.bottom)))}px`;
         dirty = true;
+      }
+      if (controlBand > 0 && el.parentElement === layer && rect.height > 48) {
+        const limit = bounds.bottom - controlBand;
+        const overflow = Math.round(rect.bottom - limit);
+        if (overflow > 0) {
+          // Clip the panel above the controls. Scrolling frames stay usable.
+          el.style.maxHeight = `${Math.max(64, Math.round(rect.height - overflow))}px`;
+          dirty = true;
+        }
       }
       if (dirty) el.dataset.sgTweaked = '1';
     }

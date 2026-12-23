@@ -127,8 +127,13 @@ function brickColorToRgb(index: number): [number, number, number] {
   return c ? [c[0] / 255, c[1] / 255, c[2] / 255] : [0.64, 0.64, 0.64];
 }
 
-export function decompressChunk(raw: Uint8Array, uncompressedLength: number): Uint8Array {
-  if (raw.byteLength === uncompressedLength) return raw;
+/**
+ * Chunk payloads are LZ4 block streams unless compressedLength is 0. A chunk
+ * can be compressed and still have compressedLength === uncompressedLength,
+ * so the flag, not the lengths, decides whether to decompress.
+ */
+export function decompressChunk(raw: Uint8Array, uncompressedLength: number, compressed = true): Uint8Array {
+  if (!compressed || raw.byteLength === 0) return raw;
   if (raw.byteLength >= 4) {
     const magic = raw[0]! | (raw[1]! << 8) | (raw[2]! << 16) | (raw[3]! << 24);
     if (magic === 0xfd2fb528) return zstdDecompress(raw);
@@ -137,9 +142,7 @@ export function decompressChunk(raw: Uint8Array, uncompressedLength: number): Ui
   try {
     const dst = new Uint8Array(uncompressedLength);
     const written = lz4DecompressBlock(raw, dst, 0, raw.byteLength, 0);
-    if (written > 0) {
-      return dst;
-    }
+    if (written === uncompressedLength) return dst;
   } catch {
     /* fall through */
   }
@@ -231,6 +234,20 @@ function readInterleavedF32(r: Reader, count: number): number[] {
   return out;
 }
 
+function readInterleavedI64(r: Reader, count: number): number[] {
+  if (count <= 0) return [];
+  const block = r.sub(count * 8);
+  const out = new Array<number>(count);
+  for (let i = 0; i < count; i++) {
+    let raw = 0n;
+    for (let k = 0; k < 8; k++) raw = (raw << 8n) | BigInt(block[k * count + i]!);
+    // Int64 is zigzag encoded like the other signed integer types.
+    const decoded = (raw >> 1n) ^ -(raw & 1n);
+    out[i] = Number(decoded);
+  }
+  return out;
+}
+
 /**
  * Property arrays. The optional flag (bit 0x80) is followed by one presence
  * byte per value; only the present values are stored in the stream, so they
@@ -249,7 +266,9 @@ function readPropArray(r: Reader, type: number, count: number, sharedStrings: st
 
 function readPropValues(r: Reader, t: number, count: number, sharedStrings: string[]): unknown[] {
   switch (t) {
-    case 0x01: { // String
+    case 0x01: // String
+    case 0x1d: // SignedString
+    case 0x22: { // Content
       const out: string[] = [];
       for (let i = 0; i < count; i++) out.push(r.string());
       return out;
@@ -338,14 +357,11 @@ function readPropValues(r: Reader, t: number, count: number, sharedStrings: stri
       for (let i = 0; i < count; i++) out.push([r.i16(), r.i16()]);
       return out;
     }
-    case 0x10: // CFrame
-    case 0x11: { // Quaternion
+    case 0x10: { // CFrame
       // orientId per instance (sequential byte), then position interleaved floats.
-      const orientIds = new Array<number>(count);
       const matrices: number[][] = new Array(count);
       for (let i = 0; i < count; i++) {
         const oid = r.u8();
-        orientIds[i] = oid;
         if (oid > 0) {
           // The stored byte IS the Roblox orientation id (0x02 = identity).
           // Indexing a compacted table by oid - 1 read the wrong matrix and
@@ -357,16 +373,26 @@ function readPropValues(r: Reader, t: number, count: number, sharedStrings: stri
           } else {
             matrices[i] = [...m];
           }
-        } else if (t === 0x11) {
-          const qx = r.f32(); const qy = r.f32(); const qz = r.f32(); const qw = r.f32();
-          // quaternion to rotation matrix (row-major). Use simple conversion.
-          const m = quatToMatrix(qx, qy, qz, qw);
-          matrices[i] = m;
         } else {
           const m: number[] = [];
           for (let k = 0; k < 9; k++) m.push(r.f32());
           matrices[i] = m;
         }
+      }
+      const xs = readInterleavedF32(r, count);
+      const ys = readInterleavedF32(r, count);
+      const zs = readInterleavedF32(r, count);
+      const out: unknown[] = [];
+      for (let i = 0; i < count; i++) {
+        out.push({ position: [xs[i], ys[i], zs[i]], rotation: matrices[i] });
+      }
+      return out;
+    }
+    case 0x11: { // CFrameQuat: no orientation id byte, a quaternion per value.
+      const matrices: number[][] = new Array(count);
+      for (let i = 0; i < count; i++) {
+        const qx = r.f32(); const qy = r.f32(); const qz = r.f32(); const qw = r.f32();
+        matrices[i] = quatToMatrix(qx, qy, qz, qw);
       }
       const xs = readInterleavedF32(r, count);
       const ys = readInterleavedF32(r, count);
@@ -455,10 +481,8 @@ function readPropValues(r: Reader, t: number, count: number, sharedStrings: stri
       for (let i = 0; i < count; i++) out.push([rs[i]! / 255, gs[i]! / 255, bs[i]! / 255]);
       return out;
     }
-    case 0x1b: { // Int64
-      const out: number[] = [];
-      for (let i = 0; i < count; i++) out.push(r.i64());
-      return out;
+    case 0x1b: { // Int64 (interleaved, zigzag)
+      return readInterleavedI64(r, count);
     }
     case 0x1c: { // SharedString
       const idxs = readInterleavedU32(r, count);
@@ -531,7 +555,7 @@ export function parseBinary(buffer: ArrayBuffer | Uint8Array, sourceName = 'map.
     const raw = r.sub(payloadLength);
     let data: Uint8Array;
     try {
-      data = decompressChunk(raw, uncompressedLength);
+      data = decompressChunk(raw, uncompressedLength, compressedLength !== 0);
     } catch (e) {
       warnings.push(`Chunk ${chunkName} açılamadı: ${(e as Error).message}`);
       continue;
@@ -568,7 +592,8 @@ export function parseBinary(buffer: ArrayBuffer | Uint8Array, sourceName = 'map.
               if (values[i] !== undefined) rec.props[propName] = values[i];
             });
           } catch (e) {
-            warnings.push(`${className}.${propName} özellikleri kısmen okundu: ${(e as Error).message}`);
+            // One bad property must not spam the UI: keep the detail in the console.
+            console.warn(`[parser] ${className}.${propName} okunamadı:`, (e as Error).message);
           }
           break;
         }
@@ -600,7 +625,7 @@ export function parseBinary(buffer: ArrayBuffer | Uint8Array, sourceName = 'map.
           break; // META and unknown chunks are not needed.
       }
     } catch (e) {
-      warnings.push(`Chunk ${chunkName} okunamadı: ${(e as Error).message}`);
+      console.warn(`[parser] chunk ${chunkName} okunamadı:`, (e as Error).message);
     }
   }
 
@@ -615,16 +640,25 @@ export function parseBinary(buffer: ArrayBuffer | Uint8Array, sourceName = 'map.
     node.props = rec.props;
     nodesByRef.set(rec.ref, node);
   }
+  const missingParents = new Map<string, number>();
   for (const rec of instances) {
     const node = nodesByRef.get(rec.ref)!;
     const parentNode = rec.parent !== 0xffffffff ? nodesByRef.get(rec.parent) : undefined;
     if (parentNode) parentNode.children.push(node);
     else if (rec.parent !== 0xffffffff) {
-      warnings.push(`${rec.className} için üst nesne bulunamadı, köke taşındı.`);
+      // Services sit directly under the DataModel, which files do not store as
+      // an instance. Their missing parent is normal, so only odd classes count.
+      if (!isServiceClass(rec.className)) {
+        missingParents.set(rec.className, (missingParents.get(rec.className) ?? 0) + 1);
+      }
       root.children.push(node);
     } else {
       root.children.push(node);
     }
+  }
+  if (missingParents.size > 0) {
+    const list = [...missingParents.entries()].map(([name, n]) => `${name} (${n})`).join(', ');
+    warnings.push(`Üstü bulunamayan nesneler köke taşındı: ${list}`);
   }
 
   if (unknownClasses.size === 0) {
@@ -640,8 +674,43 @@ export function parseBinary(buffer: ArrayBuffer | Uint8Array, sourceName = 'map.
   for (const w of ID_WARNINGS) warnings.push(w);
   ID_WARNINGS.clear();
 
+  // The UI shows these as toasts, so never return a wall of text.
+  const MAX_WARNINGS = 4;
+  if (warnings.length > MAX_WARNINGS) {
+    const hidden = warnings.length - MAX_WARNINGS;
+    warnings.length = MAX_WARNINGS;
+    warnings.push(`+${hidden} uyarı daha var (konsola yazıldı).`);
+  }
+
   return { root, warnings, source: sourceName };
 }
+
+/** Roblox services live under the DataModel, which binary files omit. */
+export function isServiceClass(className: string): boolean {
+  return (
+    ROOT_SERVICES.has(className) ||
+    className.endsWith('Service') ||
+    className.endsWith('Storage') ||
+    className.endsWith('Services')
+  );
+}
+
+const ROOT_SERVICES = new Set([
+  'Workspace',
+  'Players',
+  'Lighting',
+  'Chat',
+  'Debris',
+  'Geometry',
+  'Selection',
+  'StudioData',
+  'ReplicatedFirst',
+  'StarterGui',
+  'StarterPack',
+  'StarterPlayer',
+  'Terrain',
+  'DataModel',
+]);
 
 export const SUPPORTED_CLASSES = new Set([
   'Workspace',

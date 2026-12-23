@@ -31,6 +31,14 @@ describe('strip_club.rbxl smoke test', () => {
     expect(map.sounds.length).toBeGreaterThan(0);
   });
 
+  it('reads every chunk without property errors and keeps warnings short', () => {
+    const noisy = doc.warnings.filter((w) => /PROP|String length|üst nesne bulunamadı/i.test(w));
+    expect(noisy).toEqual([]);
+    // Services live under the DataModel, which files omit: that is not a fault.
+    expect(doc.warnings.some((w) => /AssetService|CollectionService|HttpService/.test(w) && /üst/i.test(w))).toBe(false);
+    expect(doc.warnings.length).toBeLessThanOrEqual(6);
+  });
+
   it('reports the parsed feature counts', () => {
     const seats = map.parts.filter((p) => p.isSeat).length;
     const meshes = map.parts.filter((p) => p.mesh).length;

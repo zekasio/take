@@ -66,8 +66,13 @@ function boot(): void {
         toaster.show(text, 'info');
         settings?.setNetworkStatus(text);
       },
-      onWarnings: (warnings) => {
-        for (const warning of warnings) toaster.show(warning, 'warn', 6000);
+      onWarnings: (warnings, mapName) => {
+        // The console keeps every detail; the screen only shows the first few.
+        for (const warning of warnings) console.warn(`[${mapName}] ${warning}`);
+        for (const warning of warnings.slice(0, 2)) toaster.show(warning, 'warn', 5000);
+        if (warnings.length > 2) {
+          toaster.show(`${warnings.length - 2} uyarı daha var. Ayrıntılar konsolda.`, 'warn', 5000);
+        }
       },
       onMapLoaded: (map) => {
         const label = `${map.name} • ${map.parts.length} parça`;
