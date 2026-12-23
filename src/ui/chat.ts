@@ -4,30 +4,31 @@ import { formatTime, h } from './dom';
 export interface ChatOptions {
   onSend: (text: string) => boolean;
   onFocusChange?: (focused: boolean) => void;
+  onClose?: () => void;
 }
 
-/** Roblox style chat: Enter or / to focus, Escape to close. */
+/** Roblox style chat window. The top bar chat icon opens and closes it. */
 export class ChatPanel {
   readonly root: HTMLElement;
   private readonly log: HTMLElement;
   private readonly form: HTMLFormElement;
   private readonly input: HTMLInputElement;
-  private readonly toggleButton: HTMLButtonElement;
+  private readonly closeButton: HTMLButtonElement;
   private readonly options: ChatOptions;
   private open = false;
 
   constructor(options: ChatOptions) {
     this.options = options;
-    this.root = h('section', 'chat collapsed');
+    this.root = h('section', 'chat hidden');
     this.root.setAttribute('aria-label', 'Sohbet');
 
     const header = h('header', 'chat-header');
     const title = h('span', 'chat-title', 'Sohbet');
-    this.toggleButton = h('button', 'chat-toggle', '+');
-    this.toggleButton.type = 'button';
-    this.toggleButton.title = 'Sohbeti aç/kapat';
-    this.toggleButton.addEventListener('click', () => this.setOpen(!this.open));
-    header.append(title, this.toggleButton);
+    this.closeButton = h('button', 'chat-toggle', '×');
+    this.closeButton.type = 'button';
+    this.closeButton.title = 'Sohbeti kapat';
+    this.closeButton.addEventListener('click', () => this.close());
+    header.append(title, this.closeButton);
 
     this.log = h('div', 'chat-log');
     this.log.setAttribute('role', 'log');
@@ -75,7 +76,6 @@ export class ChatPanel {
     this.log.appendChild(line);
     while (this.log.children.length > 80) this.log.firstElementChild?.remove();
     this.log.scrollTop = this.log.scrollHeight;
-    if (!this.open) this.setOpen(true);
   }
 
   system(text: string): void {
@@ -91,12 +91,30 @@ export class ChatPanel {
     }
   }
 
+  get isOpen(): boolean {
+    return this.open;
+  }
+
   private setOpen(open: boolean): void {
     this.open = open;
-    this.root.classList.toggle('open', open);
-    this.root.classList.toggle('collapsed', !open);
-    this.toggleButton.textContent = open ? '–' : '+';
+    this.root.classList.toggle('hidden', !open);
     if (open) this.log.scrollTop = this.log.scrollHeight;
+  }
+
+  openPanel(): void {
+    this.setOpen(true);
+  }
+
+  close(): void {
+    if (!this.open) return;
+    this.setOpen(false);
+    this.input.blur();
+    this.options.onClose?.();
+  }
+
+  toggle(): void {
+    if (this.open) this.close();
+    else this.setOpen(true);
   }
 
   dispose(): void {

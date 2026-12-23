@@ -32,23 +32,7 @@ export class MobileControls {
       engine.input.pressJump();
     });
 
-    const shift = h('button', 'mobile-btn shift-btn', 'Shift');
-    shift.type = 'button';
-    shift.addEventListener('click', () => engine.toggleShiftLock());
-
-    const view = h('button', 'mobile-btn view-btn', 'Görünüm');
-    view.type = 'button';
-    view.addEventListener('click', () => engine.toggleFirstPerson());
-
-    const fullscreen = h('button', 'mobile-btn fs-btn', '⛶');
-    fullscreen.type = 'button';
-    fullscreen.title = 'Tam ekran';
-    fullscreen.addEventListener('click', () => {
-      if (document.fullscreenElement) void document.exitFullscreen();
-      else void document.documentElement.requestFullscreen?.();
-    });
-
-    actions.append(shift, view, fullscreen, jump);
+    actions.append(jump);
     this.root.append(this.cameraZone, this.joystick, actions);
     parent.appendChild(this.root);
 

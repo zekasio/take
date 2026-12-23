@@ -1,24 +1,39 @@
 import './ui/styles.css';
-import { RobloxAvatarAdapter, fetchAvatarSafely } from './avatar/adapter';
-import { loadAvatar, loadPlayerName, saveAvatar, savePlayerName } from './avatar/storage';
+import { loadAvatar, loadPlayerName, savePlayerName } from './avatar/storage';
 import { DEFAULT_AVATAR, cloneAvatar, type AvatarConfig } from './avatar/types';
 import { Engine } from './engine/engine';
 import { detectDefaultQuality, type QualityMode } from './engine/quality';
 import { randomId, readInviteFromUrl } from './network/transport';
 import { builtInMap, loadMapFromUrl } from './parser';
-import { AvatarPanel } from './ui/avatar-panel';
 import { ChatPanel } from './ui/chat';
-import { h, iconButton, Toaster } from './ui/dom';
-import { DebugHud } from './ui/hud';
+import { h, Toaster } from './ui/dom';
 import { SettingsPanel } from './ui/menu';
 import { MobileControls } from './ui/mobile';
-import { ProximityPrompt } from './ui/proximity-prompt';
 import { renderStarterGui } from './ui/startergui';
 
 function readQualityParam(): QualityMode | null {
   const q = new URLSearchParams(window.location.search).get('q');
   if (q === 'ultra' || q === 'balanced' || q === 'performance' || q === 'potato') return q;
   return null;
+}
+
+/** Standard Roblox top bar icon: the tilted square logo. */
+const ROBLOX_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+  <rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" transform="rotate(15 12 12)" />
+</svg>`;
+
+/** Standard Roblox chat icon: a speech bubble. */
+const CHAT_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+  <path d="M4.5 4h15A1.5 1.5 0 0 1 21 5.5v9A1.5 1.5 0 0 1 19.5 16H10l-4.3 3.6A.8.8 0 0 1 4.4 19v-2.4A1.5 1.5 0 0 1 3 15.1V5.5A1.5 1.5 0 0 1 4.5 4Z" fill="currentColor" />
+</svg>`;
+
+function topbarButton(icon: string, title: string): HTMLButtonElement {
+  const b = h('button', 'topbar-btn');
+  b.type = 'button';
+  b.title = title;
+  b.setAttribute('aria-label', title);
+  b.innerHTML = icon;
+  return b;
 }
 
 function boot(): void {
@@ -29,24 +44,19 @@ function boot(): void {
   app.appendChild(gameContainer);
 
   const toaster = new Toaster(app);
-  const hud = new DebugHud(app);
-  const _proximityPrompt = new ProximityPrompt(app);
-  void _proximityPrompt;
 
-  // Top bar (Roblox HUD only).
+  // Only the standard Roblox top bar stays: menu icon, then chat icon.
   const topbar = h('header', 'topbar');
-  const topActions = h('div', 'top-actions');
+  const robloxButton = topbarButton(ROBLOX_ICON, 'Roblox menüsü (ESC)');
+  const chatButton = topbarButton(CHAT_ICON, 'Sohbet');
+  topbar.append(robloxButton, chatButton);
+  app.appendChild(topbar);
 
   let chat: ChatPanel;
   let settings: SettingsPanel;
-  let avatarPanel: AvatarPanel;
 
-  topActions.append(
-    iconButton('⚙', 'Ayarlar (ESC)', () => settings.toggle()),
-    iconButton('💬', 'Sohbet', () => chat.focusInput()),
-  );
-  topbar.append(topActions);
-  app.appendChild(topbar);
+  robloxButton.addEventListener('click', () => settings?.toggle());
+  chatButton.addEventListener('click', () => chat?.toggle());
 
   const storedAvatar = loadAvatar();
   const avatarConfig: AvatarConfig = storedAvatar ?? cloneAvatar(DEFAULT_AVATAR);
@@ -61,29 +71,22 @@ function boot(): void {
       avatar: avatarConfig,
       playerName,
       quality,
-      onStats: (stats) => hud.update(stats),
       onStatus: (text) => {
         toaster.show(text, 'info');
         settings?.setNetworkStatus(text);
       },
       onWarnings: (warnings, mapName) => {
-        // The console keeps every detail; the screen only shows the first few.
+        // Map problems stay in the console. Nothing covers the screen.
         for (const warning of warnings) console.warn(`[${mapName}] ${warning}`);
-        for (const warning of warnings.slice(0, 2)) toaster.show(warning, 'warn', 5000);
-        if (warnings.length > 2) {
-          toaster.show(`${warnings.length - 2} uyarı daha var. Ayrıntılar konsolda.`, 'warn', 5000);
-        }
       },
       onMapLoaded: (map) => {
         const label = `${map.name} • ${map.parts.length} parça`;
         settings?.setMapName(label);
       },
       onDocument: (doc) => {
+        // The map ships its own UI. Render it as it is.
         renderStarterGui(doc, app, {
-          onButton: (label) => {
-            // Animations list buttons start a real emote on the character.
-            engine.playAnimation(label);
-          },
+          onButton: (label) => engine.playAnimation(label),
         });
       },
       onChat: (entry) => chat?.add(entry),
@@ -109,6 +112,7 @@ function boot(): void {
     onFocusChange: (focused) => {
       if (focused) engine.input.keys.clear();
     },
+    onClose: () => chatButton.classList.remove('active'),
   });
   app.appendChild(chat.root);
 
@@ -116,30 +120,8 @@ function boot(): void {
   document.body.classList.toggle('is-touch', engine.input.isTouch);
   mobile.setVisible(true);
 
-  const robloxAdapter = new RobloxAvatarAdapter();
-
-  avatarPanel = new AvatarPanel(app, {
-    initial: engine.avatarConfig,
-    playerName,
-    onChange: (config, name) => {
-      engine.setAvatar(config);
-      engine.setPlayerName(name);
-    },
-    onSave: (config, name) => {
-      saveAvatar(config);
-      savePlayerName(name);
-    },
-    onFetchAvatar: async (name) => {
-      const result = await fetchAvatarSafely(robloxAdapter, name);
-      if (result.warning) toaster.show(result.warning, 'warn', 6000);
-      return result.config;
-    },
-    onToast: (text, kind) => toaster.show(text, kind ?? 'info'),
-  });
-
   settings = new SettingsPanel(app, {
     engine,
-    hud,
     toaster,
     quality,
     onQualityChange: (mode) => {
@@ -164,7 +146,6 @@ function boot(): void {
       engine.setPlayerName(name);
       savePlayerName(name);
     },
-    onOpenAvatar: () => avatarPanel.open(),
     initialInvite: readInviteFromUrl(),
   });
 
@@ -195,14 +176,10 @@ function boot(): void {
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'F2') {
-      e.preventDefault();
-      hud.setVisible(!hud.isVisible);
-    }
-    if (e.key === 'Escape') {
-      avatarPanel.close();
-      settings.close();
-    }
+    if (e.key !== 'Escape') return;
+    // ESC opens and closes the standard Roblox menu.
+    settings.toggle();
+    chat.close();
   });
 
   // Debug handle: the console and support screenshots can read map and player state.

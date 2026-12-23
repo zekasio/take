@@ -2,18 +2,15 @@ import type { Engine } from '../engine/engine';
 import type { QualityMode } from '../engine/quality';
 import { inviteLink, envRelayUrl, makeRoomCodeFrom } from './menu-helpers';
 import { button, copyText, h, labeled, Toaster } from './dom';
-import type { DebugHud } from './hud';
 
 export interface MenuOptions {
   engine: Engine;
-  hud: DebugHud;
   toaster: Toaster;
   quality: QualityMode;
   onQualityChange: (mode: QualityMode) => void;
   onMapFile: (file: File) => Promise<void>;
   onDefaultMap: () => Promise<void>;
   onNameChange: (name: string) => void;
-  onOpenAvatar: () => void;
   initialInvite?: string | null;
 }
 
@@ -171,12 +168,6 @@ export class SettingsPanel {
     distance.addEventListener('change', () => this.options.onQualityChange(distance.value as QualityMode));
     box.appendChild(labeled('Render mesafesi', distance));
 
-    const hudToggle = h('input', '');
-    hudToggle.type = 'checkbox';
-    hudToggle.checked = this.options.hud.isVisible;
-    hudToggle.addEventListener('change', () => this.options.hud.setVisible(hudToggle.checked));
-    box.appendChild(labeled('FPS göstergesi (F2)', hudToggle));
-
     const sensitivity = h('input', 'range');
     sensitivity.type = 'range';
     sensitivity.min = '0.001';
@@ -199,10 +190,6 @@ export class SettingsPanel {
     viewRow.append(
       button('1. şahıs (V)', 'roblox-btn small', () => this.options.engine.toggleFirstPerson()),
       button('Shift-Lock (L)', 'roblox-btn small', () => this.options.engine.toggleShiftLock()),
-      button('Görünümü düzenle', 'roblox-btn small', () => {
-        this.options.onOpenAvatar();
-        this.close();
-      }),
     );
     box.appendChild(viewRow);
 
@@ -247,7 +234,7 @@ export class SettingsPanel {
       'Fare sürükle: kamera, tekerlek: yakınlaştır',
       'Shift: koş, V: 1. şahıs, L: Shift-Lock',
       'Enter veya /: sohbet',
-      'F2: debug HUD, ESC: bu menü',
+      'ESC: bu menü',
       'Mobil: sol joystick, sağ alan kamera, Zıpla ve Shift butonları',
     ]) {
       list.appendChild(h('li', '', text));
