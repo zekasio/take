@@ -20,6 +20,26 @@ import {
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_HOPS = 3;
 
+/** A 1x1 transparent PNG. */
+const PLACEHOLDER_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+/**
+ * Deleted, moderated and private assets are common inside public maps. A 403
+ * answer paints a red line in the browser console for every such asset, so the
+ * proxy sends an empty image instead.
+ */
+function sendPlaceholder(res: ApiResponse): void {
+  res.statusCode = 200;
+  for (const [key, value] of Object.entries(CORS)) res.setHeader(key, value);
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Content-Length', String(PLACEHOLDER_PNG.byteLength));
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.end(PLACEHOLDER_PNG);
+}
+
 /**
  * Roblox's CDN often labels images as binary/octet-stream; browsers need the real type.
  */
@@ -130,10 +150,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       const response = await fetchAsset(url, { headers: { Accept: '*/*' } }, 12000);
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
-          sendError(res, 403, `Roblox asset ${id} requires a Roblox session. Set ROBLOX_COOKIE on the server.`);
+          sendPlaceholder(res);
           return;
         }
-        sendError(res, response.status === 404 ? 404 : 502, `Roblox asset ${id} not available (${response.status}).`);
+        if (response.status === 404) {
+          sendPlaceholder(res);
+          return;
+        }
+        sendError(res, 502, `Roblox asset ${id} not available (${response.status}).`);
         return;
       }
 
@@ -146,15 +170,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       const declaredType = (response.headers.get('content-type') ?? '').toLowerCase();
       if (declaredType.includes('json')) {
         // Asset delivery reports missing sessions and private assets as JSON errors.
-        let message = `Roblox asset ${id} is not available.`;
-        try {
-          const json = JSON.parse(buffer.toString('utf8')) as { errors?: Array<{ message?: string }> };
-          const reason = json.errors?.[0]?.message;
-          if (reason) message = `Roblox asset ${id}: ${reason}`;
-        } catch {
-          /* keep the generic message */
-        }
-        sendError(res, 403, message);
+        sendPlaceholder(res);
         return;
       }
       const head = buffer.subarray(0, 64).toString('utf8').trimStart();
